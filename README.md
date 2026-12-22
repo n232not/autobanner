@@ -2,10 +2,11 @@
 
 Obsidian plugin to set per-note banners (`banner:` frontmatter) from:
 - A specific image or random image in any vault folder (default `_banners`)
-- Non-anatomy sources from `Dashboard.md`: Notes with a tag, Art Institute of Chicago, The Met, Wikimedia Commons featured pictures, and NASA
+- Open-access sources (no API keys, non-anatomy): Notes with a tag, Art Institute of Chicago, The Met, Cleveland Museum of Art, V&A Museum, Bing daily, Library of Congress, Wikimedia featured, Wikimedia landscapes, Ukiyo-e, Botanical prints, Architecture, and NASA
+- Optional API-key sources (configured in Settings → API keys, stored locally in `data.json`): Unsplash (`Access Key`) and Pexels (`API key`)
 - A direct image URL or `[[wikilink]]`
 
 ## Usage
-- Command palette: `AutoBanner: Set banner for current note`, `Random banner from vault folder`, `Random banner from dashboard sources`, `Remove banner from current note`
-- Right-click any Markdown note → `AutoBanner: Set banner…`
-- Hover (or tap on mobile) a banner for `Change`, `Random`, `B&W`, `Position` (drag vertically), and `Remove`.
+- Hover over a note title (when no banner is set) to click **`+ banner`**, or use Command palette / right-click menu → `AutoBanner: Set banner…`.
+- Hover (or tap on mobile) a banner for `Change`, `Random`, **`Full width` / `Note width`**, **`No fade` / `Fade`**, `B&W`, `Position` (drag vertically), and `Remove`; **drag the bottom edge** (double-click to reset) or use the **Height** slider in `URL / Current` to resize per note.
+- All per-note overrides are stored in a single text property: `banner-style` (e.g. `y=64 h=183 full nofade bw`). Legacy `banner-y`/`-h`/`-full`/`-fade`/`-bw` keys are read and migrated automatically on edit.

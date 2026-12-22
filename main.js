@@ -17,14 +17,44 @@ const SOURCES = [
   { id: "tagged", label: "Notes with a tag" },
   { id: "aic", label: "Art Institute of Chicago" },
   { id: "met", label: "The Met" },
+  { id: "cma", label: "Cleveland Museum of Art" },
+  { id: "vam", label: "V&A Museum" },
+  { id: "bing", label: "Bing daily" },
+  { id: "loc", label: "Library of Congress" },
   { id: "wiki", label: "Wikimedia featured" },
+  { id: "landscapes", label: "Wikimedia landscapes" },
+  { id: "ukiyoe", label: "Ukiyo-e" },
+  { id: "botanical", label: "Botanical prints" },
+  { id: "arch", label: "Architecture" },
   { id: "nasa", label: "NASA" },
+  { id: "unsplash", label: "Unsplash (API key)" },
+  { id: "pexels", label: "Pexels (API key)" },
 ];
+
+const KEYED_SOURCES = {
+  unsplash: "unsplashApiKey",
+  pexels: "pexelsApiKey",
+};
 
 const DEFAULT_SETTINGS = {
   bannerFolder: "_banners",
   tagQuery: "banner",
-  enabledSources: ["folder", "tagged", "aic", "met", "wiki", "nasa"],
+  enabledSources: [
+    "folder",
+    "tagged",
+    "aic",
+    "met",
+    "cma",
+    "vam",
+    "bing",
+    "loc",
+    "wiki",
+    "landscapes",
+    "ukiyoe",
+    "botanical",
+    "arch",
+    "nasa",
+  ],
   saveRemoteLocally: false,
   frontmatterKey: "banner",
   bannerHeight: 200,
@@ -33,6 +63,9 @@ const DEFAULT_SETTINGS = {
   defaultGrayscale: false,
   skipDashboardNotes: true,
   defaultPositionY: 50,
+  fullWidth: false,
+  unsplashApiKey: "",
+  pexelsApiKey: "",
 };
 
 function shuffle(arr) {
@@ -63,6 +96,69 @@ function parseBannerValue(raw) {
   return { kind: "path", target: trimmed, raw: trimmed };
 }
 
+// Parse compact single-line `banner-style` property (e.g. "y=40 h=220 full nofade bw")
+// with fallback to legacy separate `banner-*` keys.
+function parseBannerStyle(fm) {
+  const out = {};
+  if (!fm) return out;
+  if (typeof fm["banner-y"] === "number") out.y = fm["banner-y"];
+  if (typeof fm["banner-h"] === "number") out.h = fm["banner-h"];
+  if (typeof fm["banner-full"] === "boolean") out.full = fm["banner-full"];
+  if (typeof fm["banner-fade"] === "boolean") out.fade = fm["banner-fade"];
+  if (typeof fm["banner-bw"] === "boolean") out.bw = fm["banner-bw"];
+  const raw = fm["banner-style"];
+  if (typeof raw === "string" && raw.trim()) {
+    for (const tok of raw.trim().split(/\s+/)) {
+      const t = tok.toLowerCase();
+      if (t.startsWith("y=")) {
+        const n = Number(t.slice(2));
+        if (Number.isFinite(n)) out.y = Math.max(0, Math.min(100, Math.round(n)));
+      } else if (t.startsWith("h=")) {
+        const n = Number(t.slice(2));
+        if (Number.isFinite(n)) out.h = Math.max(60, Math.min(520, Math.round(n)));
+      } else if (t === "full") out.full = true;
+      else if (t === "note") out.full = false;
+      else if (t === "fade") out.fade = true;
+      else if (t === "nofade") out.fade = false;
+      else if (t === "bw") out.bw = true;
+      else if (t === "color") out.bw = false;
+    }
+  }
+  return out;
+}
+
+function serializeBannerStyle(obj) {
+  const parts = [];
+  if (typeof obj.y === "number" && Number.isFinite(obj.y)) {
+    parts.push(`y=${Math.max(0, Math.min(100, Math.round(obj.y)))}`);
+  }
+  if (typeof obj.h === "number" && Number.isFinite(obj.h)) {
+    parts.push(`h=${Math.max(60, Math.min(520, Math.round(obj.h)))}`);
+  }
+  if (typeof obj.full === "boolean") parts.push(obj.full ? "full" : "note");
+  if (typeof obj.fade === "boolean") parts.push(obj.fade ? "fade" : "nofade");
+  if (typeof obj.bw === "boolean") parts.push(obj.bw ? "bw" : "color");
+  return parts.join(" ");
+}
+
+function deriveFallbacks(url, memMap) {
+  const list = [];
+  const mem = memMap?.get(url);
+  if (mem) list.push(mem);
+  if (/^https?:\/\/images\.metmuseum\.org\//i.test(url)) {
+    const on2 = url.replace("//images.metmuseum.org/", "//images2.metmuseum.org/");
+    list.push(on2);
+    if (url.includes("/web-large/")) {
+      list.push(url.replace("/web-large/", "/original/"));
+      list.push(on2.replace("/web-large/", "/original/"));
+    } else if (url.includes("/original/")) {
+      list.push(url.replace("/original/", "/web-large/"));
+      list.push(on2.replace("/original/", "/web-large/"));
+    }
+  }
+  return [...new Set(list.filter((u) => u && u !== url))];
+}
+
 function safeFilename(name) {
   return String(name || "banner")
     .replace(/[\\/:*?"<>|#^\[\]]/g, " ")
@@ -90,6 +186,7 @@ class AutoBannerPlugin extends Plugin {
     this.pools = new Map();
     this.fallbacks = new Map();
     this.refreshTimer = null;
+    this.fullWidthObservers = new Map();
 
     this.addSettingTab(new AutoBannerSettingTab(this.app, this));
 
@@ -158,7 +255,10 @@ class AutoBannerPlugin extends Plugin {
 
   onunload() {
     clearTimeout(this.refreshTimer);
-    document.querySelectorAll(".autobanner-wrap").forEach((el) => el.remove());
+    for (const ro of this.fullWidthObservers.values()) ro.disconnect();
+    this.fullWidthObservers.clear();
+    document.querySelectorAll(".autobanner-wrap, .autobanner-add-btn").forEach((el) => el.remove());
+    document.querySelectorAll(".ab-has-add").forEach((el) => el.classList.remove("ab-has-add"));
   }
 
   async saveSettings() {
@@ -237,8 +337,9 @@ class AutoBannerPlugin extends Plugin {
     return j;
   }
 
-  async loadCommons(category, landscapeOnly) {
+  async loadCommons(category, landscapeOnly, sourceId = "wiki") {
     let best = [];
+    let all = [];
     for (let attempt = 0; attempt < 4 && best.length < 8; attempt++) {
       const hex =
         Math.floor(Math.random() * 11).toString(16) +
@@ -248,18 +349,21 @@ class AutoBannerPlugin extends Plugin {
         `&gcmtitle=${encodeURIComponent(category)}&gcmtype=file&gcmlimit=50&gcmsort=sortkey&gcmstarthexsortkey=${hex}` +
         "&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=1920";
       const json = await this.wikiJson(url);
-      let infos = Object.values(json?.query?.pages ?? {})
+      const raw = Object.values(json?.query?.pages ?? {})
         .map((p) => ({ title: p.title?.replace(/^File:/, "") || "Wikimedia", info: p.imageinfo?.[0] }))
         .filter((x) => x.info && (x.info.thumburl || x.info.url));
-      if (landscapeOnly) infos = infos.filter((x) => x.info.width / x.info.height >= 1.3);
+      if (raw.length > all.length) all = raw;
+      const infos = landscapeOnly ? raw.filter((x) => x.info.width / x.info.height >= 1.25) : raw;
       if (infos.length > best.length) best = infos;
     }
-    return shuffle(best)
+    const chosen = best.length >= 3 ? best : all;
+    if (!chosen.length) throw new Error(`No images returned for ${category}`);
+    return shuffle(chosen)
       .slice(0, 18)
       .map((x) => {
         const hi = x.info.thumburl || x.info.url;
         if (x.info.url && x.info.url !== hi) this.fallbacks.set(hi, x.info.url);
-        return { kind: "url", url: hi, fallback: x.info.url || hi, title: x.title, source: "wiki" };
+        return { kind: "url", url: hi, fallback: x.info.url || hi, title: x.title, source: sourceId };
       });
   }
 
@@ -352,25 +456,132 @@ class AutoBannerPlugin extends Plugin {
       const total = first.json?.total ?? 0;
       if (!total) throw new Error("The Met returned no matching works");
       const offset = Math.floor(Math.random() * Math.max(1, total - 30));
-      const ids = shuffle((await requestUrl({ url: base + `&offset=${offset}&limit=30` })).json?.objectIDs ?? []).slice(0, 14);
-      const objs = await Promise.allSettled(
-        ids.map((id) => requestUrl({ url: `https://collectionapi.metmuseum.org/public/collection/v1/objects/${id}` }))
-      );
-      const out = objs
-        .filter((o) => o.status === "fulfilled" && o.value.json?.isPublicDomain && o.value.json?.primaryImage)
-        .map((o) => {
-          const orig = o.value.json.primaryImage;
-          const hi = orig.replace("/original/", "/web-large/");
-          const fb = o.value.json.primaryImageSmall || orig;
+      const ids = shuffle((await requestUrl({ url: base + `&offset=${offset}&limit=30` })).json?.objectIDs ?? []).slice(0, 18);
+      const out = [];
+      // Fetch in small batches to avoid Met API throttling
+      for (let i = 0; i < ids.length && out.length < 12; i += 4) {
+        const chunk = ids.slice(i, i + 4);
+        const objs = await Promise.allSettled(
+          chunk.map((id) => requestUrl({ url: `https://collectionapi.metmuseum.org/public/collection/v1/objects/${id}` }))
+        );
+        for (const o of objs) {
+          if (o.status !== "fulfilled") continue;
+          const j = o.value.json;
+          if (!j?.isPublicDomain || !j?.primaryImage) continue;
+          const orig = j.primaryImage.replace("//images.metmuseum.org/", "//images2.metmuseum.org/");
+          const hi = orig.includes("/original/") ? orig.replace("/original/", "/web-large/") : orig;
+          const fb = j.primaryImageSmall || orig;
           this.fallbacks.set(hi, fb);
-          return { kind: "url", url: hi, fallback: fb, title: o.value.json.title || "The Met", source: "met" };
-        });
+          out.push({ kind: "url", url: hi, fallback: fb, title: j.title || "The Met", source: "met" });
+        }
+      }
       if (!out.length) throw new Error("The Met returned no public-domain images");
       return out;
     }
 
+    if (sourceId === "cma") {
+      const topics = ["landscape", "mountain", "sea", "garden", "river", "forest", "harbor", "sky", "print"];
+      const q = topics[Math.floor(Math.random() * topics.length)];
+      const skip = Math.floor(Math.random() * 3) * 30;
+      const url = `https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q=${encodeURIComponent(q)}&limit=40&skip=${skip}`;
+      const res = await requestUrl({ url });
+      const rows = (res.json?.data ?? []).filter((x) => x.images?.web?.url);
+      const land = rows.filter((x) => {
+        const w = Number(x.images.web.width) || 0;
+        const h = Number(x.images.web.height) || 0;
+        return h > 0 && w / h >= 1.25;
+      });
+      const chosen = land.length >= 4 ? land : rows;
+      if (!chosen.length) throw new Error("Cleveland Museum of Art returned no images");
+      return shuffle(chosen)
+        .slice(0, 18)
+        .map((x) => {
+          const webUrl = x.images.web.url;
+          const printUrl = x.images.print?.url;
+          if (printUrl && printUrl !== webUrl) this.fallbacks.set(webUrl, printUrl);
+          return { kind: "url", url: webUrl, fallback: printUrl || webUrl, title: x.title || "Cleveland Museum of Art", source: "cma" };
+        });
+    }
+
+    if (sourceId === "vam") {
+      const topics = ["landscape", "garden", "sea", "architecture", "botanical", "japan", "textile", "interior"];
+      const q = topics[Math.floor(Math.random() * topics.length)];
+      const page = 1 + Math.floor(Math.random() * 3);
+      const url = `https://api.vam.ac.uk/v2/objects/search?images_exist=1&q=${encodeURIComponent(q)}&page_size=30&page=${page}`;
+      const res = await requestUrl({ url });
+      const recs = (res.json?.records ?? []).filter((r) => r._images?._iiif_image_base_url);
+      if (!recs.length) throw new Error("V&A Museum returned no images");
+      return shuffle(recs)
+        .slice(0, 18)
+        .map((r) => {
+          const base = r._images._iiif_image_base_url.replace(/\/?$/, "/");
+          const hi = `${base}full/1400,/0/default.jpg`;
+          const fb = `${base}full/800,/0/default.jpg`;
+          this.fallbacks.set(hi, fb);
+          return { kind: "url", url: hi, fallback: fb, title: r._primaryTitle || "V&A Museum", source: "vam" };
+        });
+    }
+
+    if (sourceId === "bing") {
+      const url = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US";
+      const res = await requestUrl({ url });
+      const imgs = (res.json?.images ?? []).filter((x) => x.url);
+      if (!imgs.length) throw new Error("Bing returned no daily images");
+      return shuffle(imgs).map((x) => ({
+        kind: "url",
+        url: `https://www.bing.com${x.url}`,
+        title: x.title || x.copyright || "Bing daily",
+        source: "bing",
+      }));
+    }
+
+    if (sourceId === "loc") {
+      const topics = [
+        { q: "national park landscape", maxPage: 3 },
+        { q: "architecture drawing", maxPage: 3 },
+        { q: "railroad poster", maxPage: 2 },
+        { q: "mountain lake", maxPage: 3 },
+        { q: "japanese woodblock landscape", maxPage: 1 },
+      ];
+      const pick = topics[Math.floor(Math.random() * topics.length)];
+      const sp = 1 + Math.floor(Math.random() * pick.maxPage);
+      const url = `https://www.loc.gov/pictures/search/?q=${encodeURIComponent(pick.q)}&fo=json&c=30&sp=${sp}`;
+      const res = await requestUrl({ url });
+      const rows = (res.json?.results ?? []).filter(
+        (r) =>
+          r.image?.full &&
+          /^https?:\/\//i.test(r.image.full) &&
+          !/notdigitized|static\/images|_150px\./i.test(r.image.full)
+      );
+      if (!rows.length) throw new Error("Library of Congress returned no images");
+      return shuffle(rows)
+        .slice(0, 18)
+        .map((r) => {
+          const hi = r.image.full;
+          const fb = r.image.thumb || hi;
+          this.fallbacks.set(hi, fb);
+          return { kind: "url", url: hi, fallback: fb, title: r.title || "Library of Congress", source: "loc" };
+        });
+    }
+
     if (sourceId === "wiki") {
-      return this.loadCommons("Category:Featured_pictures_on_Wikimedia_Commons", true);
+      return this.loadCommons("Category:Featured_pictures_on_Wikimedia_Commons", true, "wiki");
+    }
+
+    if (sourceId === "landscapes") {
+      return this.loadCommons("Category:Featured_pictures_of_landscapes", true, "landscapes");
+    }
+
+    if (sourceId === "ukiyoe") {
+      return this.loadCommons("Category:Ukiyo-e", false, "ukiyoe");
+    }
+
+    if (sourceId === "botanical") {
+      return this.loadCommons("Category:Botanical_illustrations", false, "botanical");
+    }
+
+    if (sourceId === "arch") {
+      return this.loadCommons("Category:Featured_pictures_of_architecture", true, "arch");
     }
 
     if (sourceId === "nasa") {
@@ -391,6 +602,59 @@ class AutoBannerPlugin extends Plugin {
           this.fallbacks.set(hi, x.href);
           return { kind: "url", url: hi, fallback: x.href, title: x.title, source: "nasa" };
         });
+    }
+
+    if (sourceId === "unsplash") {
+      const key = (this.settings.unsplashApiKey || "").trim();
+      if (!key) throw new Error("Add your Unsplash Access Key in AutoBanner settings.");
+      const topics = ["minimal landscape", "mountains", "ocean", "forest", "architecture", "desert", "japan", "night sky"];
+      const q = topics[Math.floor(Math.random() * topics.length)];
+      const url = `https://api.unsplash.com/photos/random?count=18&orientation=landscape&query=${encodeURIComponent(q)}`;
+      const res = await requestUrl({ url, headers: { Authorization: `Client-ID ${key}` } });
+      const arr = Array.isArray(res.json) ? res.json : [res.json].filter(Boolean);
+      const out = arr
+        .filter((p) => p?.urls?.regular || p?.urls?.full)
+        .map((p) => {
+          const hi = p.urls.regular || p.urls.full;
+          const fb = p.urls.small || hi;
+          if (fb && fb !== hi) this.fallbacks.set(hi, fb);
+          return {
+            kind: "url",
+            url: hi,
+            fallback: fb,
+            title: p.alt_description || p.description || "Unsplash",
+            source: "unsplash",
+          };
+        });
+      if (!out.length) throw new Error("Unsplash returned no images.");
+      return out;
+    }
+
+    if (sourceId === "pexels") {
+      const key = (this.settings.pexelsApiKey || "").trim();
+      if (!key) throw new Error("Add your Pexels API key in AutoBanner settings.");
+      const topics = ["landscape", "mountains", "ocean", "forest", "minimal architecture", "sunset", "japan", "stars"];
+      const q = topics[Math.floor(Math.random() * topics.length)];
+      const page = 1 + Math.floor(Math.random() * 4);
+      const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&orientation=landscape&per_page=24&page=${page}`;
+      const res = await requestUrl({ url, headers: { Authorization: key } });
+      const photos = res.json?.photos ?? [];
+      const out = photos
+        .filter((p) => p?.src?.large2x || p?.src?.landscape || p?.src?.large)
+        .map((p) => {
+          const hi = p.src.large2x || p.src.landscape || p.src.large;
+          const fb = p.src.large || p.src.medium || hi;
+          if (fb && fb !== hi) this.fallbacks.set(hi, fb);
+          return {
+            kind: "url",
+            url: hi,
+            fallback: fb,
+            title: p.alt || p.photographer || "Pexels",
+            source: "pexels",
+          };
+        });
+      if (!out.length) throw new Error("Pexels returned no images.");
+      return shuffle(out).slice(0, 18);
     }
 
     throw new Error(`Unknown source: ${sourceId}`);
@@ -416,6 +680,23 @@ class AutoBannerPlugin extends Plugin {
   linkValueForFile(imageFile, noteFile) {
     const link = this.app.fileManager.generateMarkdownLink(imageFile, noteFile.path).replace(/^!/, "");
     return link;
+  }
+
+  async updateBannerStyle(noteFile, mutator) {
+    await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
+      const st = parseBannerStyle(fm);
+      mutator(st);
+      const serialized = serializeBannerStyle(st);
+      if (serialized) fm["banner-style"] = serialized;
+      else delete fm["banner-style"];
+      // Clean up legacy separate keys once migrated into banner-style
+      delete fm["banner-y"];
+      delete fm["banner-h"];
+      delete fm["banner-full"];
+      delete fm["banner-fade"];
+      delete fm["banner-bw"];
+    });
+    this.scheduleRefresh();
   }
 
   async applyBannerItem(noteFile, item, opts = {}) {
@@ -444,7 +725,16 @@ class AutoBannerPlugin extends Plugin {
     if (!value) return;
     await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
       fm[key] = value;
-      if (opts.positionY !== undefined) fm["banner-y"] = Math.max(0, Math.min(100, Math.round(opts.positionY)));
+      if (opts.positionY !== undefined) {
+        const st = parseBannerStyle(fm);
+        st.y = Math.max(0, Math.min(100, Math.round(opts.positionY)));
+        fm["banner-style"] = serializeBannerStyle(st);
+        delete fm["banner-y"];
+        delete fm["banner-h"];
+        delete fm["banner-full"];
+        delete fm["banner-fade"];
+        delete fm["banner-bw"];
+      }
     });
     this.scheduleRefresh();
   }
@@ -453,24 +743,52 @@ class AutoBannerPlugin extends Plugin {
     const key = this.settings.frontmatterKey || "banner";
     await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
       delete fm[key];
+      delete fm["banner-style"];
       delete fm["banner-y"];
       delete fm["banner-bw"];
+      delete fm["banner-h"];
+      delete fm["banner-full"];
+      delete fm["banner-fade"];
     });
     this.scheduleRefresh();
+  }
+
+  async toggleBannerFade(noteFile) {
+    await this.updateBannerStyle(noteFile, (st) => {
+      const cur = typeof st.fade === "boolean" ? st.fade : this.settings.fadeBottom;
+      st.fade = !cur;
+    });
+  }
+
+  async setBannerHeight(noteFile, px) {
+    await this.updateBannerStyle(noteFile, (st) => {
+      st.h = Math.max(60, Math.min(520, Math.round(px)));
+    });
+  }
+
+  async clearBannerHeight(noteFile) {
+    await this.updateBannerStyle(noteFile, (st) => {
+      delete st.h;
+    });
+  }
+
+  async toggleBannerFullWidth(noteFile) {
+    await this.updateBannerStyle(noteFile, (st) => {
+      const cur = typeof st.full === "boolean" ? st.full : this.settings.fullWidth;
+      st.full = !cur;
+    });
   }
 
   async toggleBannerBw(noteFile) {
-    await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
-      const cur = typeof fm["banner-bw"] === "boolean" ? fm["banner-bw"] : this.settings.defaultGrayscale;
-      fm["banner-bw"] = !cur;
+    await this.updateBannerStyle(noteFile, (st) => {
+      const cur = typeof st.bw === "boolean" ? st.bw : this.settings.defaultGrayscale;
+      st.bw = !cur;
     });
-    this.scheduleRefresh();
   }
 
   async setBannerPositionY(noteFile, pct) {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
-      fm["banner-y"] = clamped;
+    await this.updateBannerStyle(noteFile, (st) => {
+      st.y = Math.max(0, Math.min(100, Math.round(pct)));
     });
   }
 
@@ -489,7 +807,12 @@ class AutoBannerPlugin extends Plugin {
   async applyRandomFromSources(noteFile, specificSourceId = null) {
     const enabled = specificSourceId
       ? [specificSourceId]
-      : this.settings.enabledSources.filter((id) => SOURCES.some((s) => s.id === id));
+      : this.settings.enabledSources.filter((id) => {
+          if (!SOURCES.some((s) => s.id === id)) return false;
+          const keyField = KEYED_SOURCES[id];
+          if (keyField && !(this.settings[keyField] || "").trim()) return false;
+          return true;
+        });
     if (!enabled.length) {
       new Notice("AutoBanner: No sources enabled in settings.");
       return;
@@ -538,74 +861,229 @@ class AutoBannerPlugin extends Plugin {
     }
   }
 
+  cleanupHost(container) {
+    container?.querySelectorAll(".autobanner-wrap, .autobanner-add-btn").forEach((el) => el.remove());
+    container?.querySelectorAll(".ab-has-add").forEach((el) => el.classList.remove("ab-has-add"));
+    for (const [el, ro] of this.fullWidthObservers.entries()) {
+      if (!el.isConnected) {
+        ro.disconnect();
+        this.fullWidthObservers.delete(el);
+      }
+    }
+  }
+
+  positionAddBtn(headerEl, titleEl, btn) {
+    if (!headerEl || !titleEl || !btn) return;
+    const hRect = headerEl.getBoundingClientRect();
+    if (!hRect.width) return;
+    let rightEdge = 0;
+    const walker = document.createTreeWalker(titleEl, NodeFilter.SHOW_TEXT);
+    let lastNode = null;
+    while (walker.nextNode()) lastNode = walker.currentNode;
+    if (lastNode && lastNode.textContent.trim().length > 0) {
+      const range = document.createRange();
+      range.selectNodeContents(lastNode);
+      const rects = range.getClientRects();
+      const lastRect = rects[rects.length - 1];
+      if (lastRect) rightEdge = lastRect.right - hRect.left;
+    } else {
+      const tRect = titleEl.getBoundingClientRect();
+      rightEdge = tRect.left - hRect.left + Math.min(tRect.width, 120);
+    }
+    const tRect = titleEl.getBoundingClientRect();
+    const btnW = btn.offsetWidth || 72;
+    const btnH = btn.offsetHeight || 22;
+    const maxLeft = Math.max(0, hRect.width - btnW);
+    const fitsBeside = rightEdge + 10 <= maxLeft;
+    if (fitsBeside) {
+      btn.style.left = `${Math.max(0, rightEdge + 10)}px`;
+      btn.style.top = `${Math.max(0, tRect.top - hRect.top + (Math.min(tRect.height, 44) - btnH) / 2)}px`;
+    } else {
+      btn.style.left = "0px";
+      btn.style.top = `${Math.max(-btnH - 2, tRect.top - hRect.top - btnH - 4)}px`;
+    }
+  }
+
+  ensureAddButton(host, file) {
+    const headerEl = host.querySelector(".mod-header");
+    const titleEl = headerEl?.querySelector(".inline-title") || host.querySelector(".inline-title");
+    if (!headerEl || !titleEl) return;
+    headerEl.classList.add("ab-has-add");
+    let btn = headerEl.querySelector(":scope > .autobanner-add-btn");
+    if (btn && btn.dataset.path === file.path) return;
+    if (btn) btn.remove();
+    btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "autobanner-add-btn";
+    btn.textContent = "+ banner";
+    btn.dataset.path = file.path;
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      new BannerPickerModal(this.app, this, file).open();
+    });
+    headerEl.appendChild(btn);
+    const syncPos = () => this.positionAddBtn(headerEl, titleEl, btn);
+    headerEl.addEventListener("pointerenter", syncPos);
+    requestAnimationFrame(syncPos);
+  }
+
+  syncEditorFullWidth(wrap, scroller) {
+    if (!wrap || !scroller) return;
+    const apply = () => {
+      if (!wrap.isConnected || !scroller.isConnected) return;
+      const w = scroller.clientWidth;
+      if (!w) return;
+      wrap.style.width = `${w}px`;
+      wrap.style.marginLeft = `calc(50% - ${w / 2}px)`;
+      wrap.style.marginRight = `calc(50% - ${w / 2}px)`;
+    };
+    apply();
+    if (!this.fullWidthObservers.has(wrap)) {
+      const ro = new ResizeObserver(apply);
+      ro.observe(scroller);
+      this.fullWidthObservers.set(wrap, ro);
+    }
+  }
+
   renderLeaf(leaf) {
     const view = leaf?.view;
     const file = view?.file;
     const contentEl = view?.contentEl;
     if (!contentEl) return;
 
-    const previewSizer = contentEl.querySelector(".markdown-preview-view .markdown-preview-sizer");
-    const editSizer = contentEl.querySelector(".markdown-source-view.mod-cm6 .cm-sizer");
+    const pv = contentEl.querySelector(".markdown-preview-view");
+    const previewSizer = pv?.querySelector(".markdown-preview-sizer");
+    const scroller = contentEl.querySelector(".markdown-source-view.mod-cm6 .cm-scroller");
+    const editSizer = scroller?.querySelector(".cm-sizer");
     const targets = [
-      previewSizer && { host: previewSizer, mode: "preview" },
-      editSizer && { host: editSizer, mode: "edit" },
+      pv && previewSizer && { mode: "preview", host: previewSizer, outer: pv },
+      scroller && editSizer && { mode: "edit", host: editSizer, outer: scroller },
     ].filter(Boolean);
 
     if (!(file instanceof TFile) || file.extension !== "md") {
-      targets.forEach(({ host }) => host.querySelector(":scope > .autobanner-wrap")?.remove());
+      this.cleanupHost(contentEl);
       return;
     }
 
     const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
     const cssclasses = [].concat(fm?.cssclasses ?? fm?.cssclass ?? []).map(String);
     if (this.settings.skipDashboardNotes && cssclasses.includes("dashboard-layout")) {
-      targets.forEach(({ host }) => host.querySelector(":scope > .autobanner-wrap")?.remove());
+      this.cleanupHost(contentEl);
       return;
     }
 
     const info = parseBannerValue(fm?.[this.settings.frontmatterKey || "banner"]);
     const src = this.resolveBannerSrc(info, file);
     if (!src) {
-      targets.forEach(({ host }) => host.querySelector(":scope > .autobanner-wrap")?.remove());
+      contentEl.querySelectorAll(".autobanner-wrap").forEach((el) => el.remove());
+      for (const [el, ro] of this.fullWidthObservers.entries()) {
+        if (!el.isConnected) { ro.disconnect(); this.fullWidthObservers.delete(el); }
+      }
+      for (const { host } of targets) this.ensureAddButton(host, file);
       return;
     }
 
-    const posY = typeof fm?.["banner-y"] === "number" ? fm["banner-y"] : this.settings.defaultPositionY;
-    const bw = typeof fm?.["banner-bw"] === "boolean" ? fm["banner-bw"] : this.settings.defaultGrayscale;
-    const isMobile = document.body.classList.contains("is-mobile");
-    const height = isMobile ? this.settings.mobileBannerHeight : this.settings.bannerHeight;
-    const sig = `${file.path}|${info.raw}|${src}|${posY}|${bw}|${height}|${this.settings.fadeBottom}`;
+    // Banner exists → remove any "+ banner" buttons
+    contentEl.querySelectorAll(".autobanner-add-btn").forEach((el) => el.remove());
+    contentEl.querySelectorAll(".ab-has-add").forEach((el) => el.classList.remove("ab-has-add"));
 
-    for (const { host } of targets) {
-      let wrap = host.querySelector(":scope > .autobanner-wrap");
-      if (wrap && wrap.dataset.sig === sig) continue;
-      if (wrap) wrap.remove();
+    const st = parseBannerStyle(fm);
+    const posY = typeof st.y === "number" ? st.y : this.settings.defaultPositionY;
+    const bw = typeof st.bw === "boolean" ? st.bw : this.settings.defaultGrayscale;
+    const fullWidth = typeof st.full === "boolean" ? st.full : this.settings.fullWidth;
+    const fade = typeof st.fade === "boolean" ? st.fade : this.settings.fadeBottom;
+    const isMobile = document.body.classList.contains("is-mobile");
+    const defaultH = isMobile ? this.settings.mobileBannerHeight : this.settings.bannerHeight;
+    const height = typeof st.h === "number" ? Math.max(60, Math.min(520, st.h)) : defaultH;
+    const sig = `${file.path}|${info.raw}|${src}|${posY}|${bw}|${height}|${fullWidth}|${fade}`;
+
+    for (const { mode, host, outer } of targets) {
+      const mountParent = mode === "preview" && fullWidth ? outer : host;
+      const altParent = mode === "preview" ? (fullWidth ? host : outer) : null;
+      const altWrap = altParent?.querySelector(":scope > .autobanner-wrap");
+      let wrap = mountParent.querySelector(":scope > .autobanner-wrap") || altWrap;
+
+      // Reuse the existing DOM node & loaded <img> when moving between full/note width or changing styles!
+      if (wrap && wrap.dataset.src === src && wrap.dataset.path === file.path) {
+        if (wrap.parentElement !== mountParent) {
+          mountParent.insertBefore(wrap, mountParent.firstChild);
+        }
+        wrap.classList.toggle("has-fade", fade);
+        wrap.classList.toggle("is-bw", bw);
+        wrap.classList.toggle("is-full-width", fullWidth);
+        wrap.style.setProperty("--ab-height", `${height}px`);
+        wrap.style.setProperty("--ab-pos-y", `${posY}%`);
+        if (fullWidth) {
+          const padTop = parseFloat(getComputedStyle(outer).paddingTop) || 0;
+          wrap.style.marginTop = padTop > 0 ? `-${padTop}px` : "";
+          if (mode === "edit") this.syncEditorFullWidth(wrap, outer);
+        } else {
+          const oldRo = this.fullWidthObservers.get(wrap);
+          if (oldRo) { oldRo.disconnect(); this.fullWidthObservers.delete(wrap); }
+          wrap.style.marginTop = "";
+          wrap.style.width = "";
+          wrap.style.marginLeft = "";
+          wrap.style.marginRight = "";
+        }
+        const bFw = wrap.querySelector("[data-ab-act='full']");
+        if (bFw) bFw.textContent = fullWidth ? "Note width" : "Full width";
+        const bFd = wrap.querySelector("[data-ab-act='fade']");
+        if (bFd) bFd.textContent = fade ? "No fade" : "Fade";
+        const bBw = wrap.querySelector("[data-ab-act='bw']");
+        if (bBw) bBw.textContent = bw ? "Color" : "B&W";
+        wrap.dataset.sig = sig;
+        continue;
+      }
+
+      if (altWrap && altWrap !== wrap) altWrap.remove();
+      if (wrap) {
+        const oldRo = this.fullWidthObservers.get(wrap);
+        if (oldRo) { oldRo.disconnect(); this.fullWidthObservers.delete(wrap); }
+        wrap.remove();
+      }
 
       wrap = document.createElement("div");
-      wrap.className = "autobanner-wrap" + (this.settings.fadeBottom ? " has-fade" : "") + (bw ? " is-bw" : "");
+      wrap.className =
+        "autobanner-wrap" +
+        (fade ? " has-fade" : "") +
+        (bw ? " is-bw" : "") +
+        (fullWidth ? " is-full-width" : "");
       wrap.dataset.sig = sig;
+      wrap.dataset.src = src;
+      wrap.dataset.path = file.path;
       wrap.style.setProperty("--ab-height", `${height}px`);
       wrap.style.setProperty("--ab-pos-y", `${posY}%`);
 
+      if (fullWidth) {
+        const padTop = parseFloat(getComputedStyle(outer).paddingTop) || 0;
+        if (padTop > 0) wrap.style.marginTop = `-${padTop}px`;
+      }
+
       const img = document.createElement("img");
       img.className = "autobanner-img";
-      img.src = src;
+      img.referrerPolicy = "no-referrer";
       img.alt = "";
       img.draggable = false;
+      const tryList = deriveFallbacks(src, this.fallbacks);
+      let fbIdx = 0;
       img.addEventListener("error", () => {
-        const fb = this.fallbacks.get(src);
-        if (fb && img.src !== fb) img.src = fb;
+        if (fbIdx < tryList.length) {
+          img.src = tryList[fbIdx++];
+        }
       });
+      img.src = src;
       wrap.appendChild(img);
 
       // Compact hover/tap controls
       const bar = document.createElement("div");
       bar.className = "autobanner-tools";
-      const mkBtn = (label, onClick) => {
+      const mkBtn = (label, onClick, act) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "autobanner-btn";
         b.textContent = label;
+        if (act) b.dataset.abAct = act;
         b.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -616,7 +1094,9 @@ class AutoBannerPlugin extends Plugin {
       };
       mkBtn("Change", () => new BannerPickerModal(this.app, this, file).open());
       mkBtn("Random", () => this.applyRandomFromSources(file));
-      mkBtn(bw ? "Color" : "B&W", () => this.toggleBannerBw(file));
+      mkBtn(fullWidth ? "Note width" : "Full width", () => this.toggleBannerFullWidth(file), "full");
+      mkBtn(fade ? "No fade" : "Fade", () => this.toggleBannerFade(file), "fade");
+      mkBtn(bw ? "Color" : "B&W", () => this.toggleBannerBw(file), "bw");
       const posBtn = mkBtn("Position", () => {
         const active = wrap.classList.toggle("is-repositioning");
         posBtn.textContent = active ? "Done" : "Position";
@@ -624,13 +1104,54 @@ class AutoBannerPlugin extends Plugin {
       mkBtn("Remove", () => this.removeBanner(file));
       wrap.appendChild(bar);
 
+      // Drag bottom edge to resize banner height per note (double-click resets)
+      const resizeHandle = document.createElement("div");
+      resizeHandle.className = "autobanner-resize";
+      resizeHandle.title = "Drag to resize banner height (double-click to reset)";
+      let resizing = false;
+      let startY = 0;
+      let startH = height;
+      let curH = height;
+      resizeHandle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        resizing = true;
+        startY = e.clientY;
+        startH = wrap.getBoundingClientRect().height || height;
+        curH = startH;
+        wrap.classList.add("is-resizing");
+        resizeHandle.setPointerCapture?.(e.pointerId);
+      });
+      resizeHandle.addEventListener("pointermove", (e) => {
+        if (!resizing) return;
+        curH = Math.max(60, Math.min(520, startH + (e.clientY - startY)));
+        wrap.style.setProperty("--ab-height", `${Math.round(curH)}px`);
+      });
+      resizeHandle.addEventListener("pointerup", () => {
+        if (!resizing) return;
+        resizing = false;
+        wrap.classList.remove("is-resizing");
+        this.setBannerHeight(file, curH);
+      });
+      resizeHandle.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.clearBannerHeight(file);
+      });
+      wrap.appendChild(resizeHandle);
+
       // Vertical drag-to-reposition while Position mode is active
       let dragStartY = 0;
       let startPosY = posY;
       let curPosY = posY;
       let dragging = false;
       wrap.addEventListener("pointerdown", (e) => {
-        if (!wrap.classList.contains("is-repositioning") || e.target.closest(".autobanner-tools")) return;
+        if (
+          !wrap.classList.contains("is-repositioning") ||
+          e.target.closest(".autobanner-tools") ||
+          e.target.closest(".autobanner-resize")
+        )
+          return;
         dragging = true;
         dragStartY = e.clientY;
         startPosY = curPosY;
@@ -648,11 +1169,17 @@ class AutoBannerPlugin extends Plugin {
         this.setBannerPositionY(file, curPosY);
       });
       wrap.addEventListener("click", (e) => {
-        if (e.target.closest(".autobanner-tools") || wrap.classList.contains("is-repositioning")) return;
+        if (
+          e.target.closest(".autobanner-tools") ||
+          e.target.closest(".autobanner-resize") ||
+          wrap.classList.contains("is-repositioning")
+        )
+          return;
         wrap.classList.toggle("is-tools-open");
       });
 
-      host.insertBefore(wrap, host.firstChild);
+      mountParent.insertBefore(wrap, mountParent.firstChild);
+      if (mode === "edit" && fullWidth) this.syncEditorFullWidth(wrap, outer);
     }
   }
 }
@@ -824,8 +1351,24 @@ class BannerPickerModal extends Modal {
       const prev = body.createDiv({ cls: "ab-current-prev" });
       const im = prev.createEl("img");
       im.src = curSrc;
-      const curPos = typeof fm["banner-y"] === "number" ? fm["banner-y"] : this.plugin.settings.defaultPositionY;
+      const st = parseBannerStyle(fm);
+      const curPos = typeof st.y === "number" ? st.y : this.plugin.settings.defaultPositionY;
+      const isMobile = document.body.classList.contains("is-mobile");
+      const defaultH = isMobile ? this.plugin.settings.mobileBannerHeight : this.plugin.settings.bannerHeight;
+      const curH = typeof st.h === "number" ? st.h : defaultH;
+      const curFull = typeof st.full === "boolean" ? st.full : this.plugin.settings.fullWidth;
+      const curFade = typeof st.fade === "boolean" ? st.fade : this.plugin.settings.fadeBottom;
       im.style.objectPosition = `center ${curPos}%`;
+
+      const hRow = body.createDiv({ cls: "ab-controls" });
+      const hLbl = hRow.createSpan({ text: `Height: ${curH}px` });
+      const hSlider = hRow.createEl("input", {
+        attr: { type: "range", min: "60", max: "520", step: "10", value: String(curH) },
+      });
+      hSlider.addEventListener("input", () => {
+        hLbl.textContent = `Height: ${hSlider.value}px`;
+      });
+      hSlider.addEventListener("change", () => this.plugin.setBannerHeight(this.noteFile, Number(hSlider.value)));
 
       const posRow = body.createDiv({ cls: "ab-controls" });
       posRow.createSpan({ text: `Vertical position: ${curPos}%` });
@@ -839,6 +1382,14 @@ class BannerPickerModal extends Modal {
       slider.addEventListener("change", () => this.plugin.setBannerPositionY(this.noteFile, Number(slider.value)));
 
       const actRow = body.createDiv({ cls: "ab-controls" });
+      actRow.createEl("button", { text: curFull ? "Use note width" : "Use full width", attr: { type: "button" } }).addEventListener("click", async () => {
+        await this.plugin.toggleBannerFullWidth(this.noteFile);
+        this.render();
+      });
+      actRow.createEl("button", { text: curFade ? "Remove fade" : "Add fade", attr: { type: "button" } }).addEventListener("click", async () => {
+        await this.plugin.toggleBannerFade(this.noteFile);
+        this.render();
+      });
       actRow.createEl("button", { text: "Toggle B&W", attr: { type: "button" } }).addEventListener("click", async () => {
         await this.plugin.toggleBannerBw(this.noteFile);
         this.render();
@@ -876,11 +1427,14 @@ class BannerPickerModal extends Modal {
   renderGridCards(grid, items) {
     items.forEach((it) => {
       const card = grid.createDiv({ cls: "ab-card" });
-      const img = card.createEl("img", { attr: { loading: "lazy", alt: it.title || "" } });
-      img.src = it.url;
+      const img = card.createEl("img", { attr: { loading: "lazy", alt: it.title || "", referrerpolicy: "no-referrer" } });
+      const tryList = deriveFallbacks(it.url, this.plugin.fallbacks);
+      if (it.fallback && !tryList.includes(it.fallback) && it.fallback !== it.url) tryList.unshift(it.fallback);
+      let fbIdx = 0;
       img.addEventListener("error", () => {
-        if (it.fallback && img.src !== it.fallback) img.src = it.fallback;
+        if (fbIdx < tryList.length) img.src = tryList[fbIdx++];
       });
+      img.src = it.url;
       card.createDiv({ cls: "ab-card-title", text: it.title || "" });
       card.addEventListener("click", async () => {
         await this.plugin.applyBannerItem(this.noteFile, it, { saveLocal: this.saveLocal });
@@ -932,6 +1486,28 @@ class AutoBannerSettingTab extends PluginSettingTab {
         })
       );
 
+    new Setting(c).setName("API keys (optional)").setHeading();
+    new Setting(c)
+      .setName("Unsplash Access Key")
+      .setDesc("Access Key from unsplash.com/developers (Client-ID).")
+      .addText((t) => {
+        t.inputEl.type = "password";
+        t.setPlaceholder("Paste Unsplash Access Key").setValue(s.unsplashApiKey).onChange(async (v) => {
+          s.unsplashApiKey = v.trim();
+          await this.plugin.saveSettings();
+        });
+      });
+    new Setting(c)
+      .setName("Pexels API key")
+      .setDesc("Free key from pexels.com/api.")
+      .addText((t) => {
+        t.inputEl.type = "password";
+        t.setPlaceholder("Paste Pexels API key").setValue(s.pexelsApiKey).onChange(async (v) => {
+          s.pexelsApiKey = v.trim();
+          await this.plugin.saveSettings();
+        });
+      });
+
     new Setting(c).setName("Random sources").setHeading();
     SOURCES.forEach((src) => {
       new Setting(c).setName(src.label).addToggle((tg) =>
@@ -949,8 +1525,18 @@ class AutoBannerSettingTab extends PluginSettingTab {
     new Setting(c)
       .setName("Banner height (desktop, px)")
       .addSlider((sl) =>
-        sl.setLimits(80, 420, 10).setValue(s.bannerHeight).setDynamicTooltip().onChange(async (v) => {
+        sl.setLimits(60, 520, 10).setValue(s.bannerHeight).setDynamicTooltip().onChange(async (v) => {
           s.bannerHeight = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(c)
+      .setName("Full-width banner by default")
+      .setDesc("Stretch banners across the full pane width instead of matching the note column width. Can be toggled per note.")
+      .addToggle((tg) =>
+        tg.setValue(s.fullWidth).onChange(async (v) => {
+          s.fullWidth = v;
           await this.plugin.saveSettings();
         })
       );
