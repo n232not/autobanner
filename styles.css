@@ -1,0 +1,223 @@
+/* ── AutoBanner page header ── */
+.autobanner-wrap {
+  position: relative;
+  width: 100%;
+  height: var(--ab-height, 200px);
+  margin: 0 0 16px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--background-secondary);
+  user-select: none;
+}
+
+.autobanner-wrap.has-fade .autobanner-img {
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+}
+
+.autobanner-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center var(--ab-pos-y, 50%);
+  margin: 0 !important;
+  pointer-events: none;
+}
+
+.autobanner-wrap.is-bw .autobanner-img {
+  filter: grayscale(1);
+}
+
+.autobanner-wrap.is-repositioning {
+  cursor: ns-resize;
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.autobanner-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+  z-index: 2;
+}
+
+.autobanner-wrap:hover .autobanner-tools,
+.autobanner-wrap.is-tools-open .autobanner-tools,
+.autobanner-wrap.is-repositioning .autobanner-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.autobanner-btn {
+  border: none !important;
+  border-radius: 999px !important;
+  padding: 4px 10px !important;
+  height: auto !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  color: #fff !important;
+  background: rgba(0, 0, 0, 0.56) !important;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.autobanner-btn:hover {
+  background: rgba(0, 0, 0, 0.78) !important;
+}
+
+/* ── AutoBanner picker modal ── */
+.autobanner-modal {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+}
+
+.ab-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ab-tab {
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  padding: 4px 12px !important;
+  height: auto !important;
+  box-shadow: none !important;
+}
+
+.ab-tab.is-active {
+  background: var(--interactive-accent) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+
+.ab-save-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.ab-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ab-pill {
+  border-radius: 999px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  padding: 3px 10px !important;
+  height: auto !important;
+  box-shadow: none !important;
+}
+
+.ab-pill.is-active {
+  background: var(--interactive-accent) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+
+.ab-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ab-select,
+.ab-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ab-card {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.ab-card:hover {
+  border-color: var(--interactive-accent);
+  transform: translateY(-1px);
+}
+
+.ab-card img {
+  display: block;
+  width: 100%;
+  height: 92px;
+  object-fit: cover;
+  margin: 0 !important;
+}
+
+.ab-card-title {
+  padding: 4px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ab-status {
+  grid-column: 1 / -1;
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ab-status.is-err {
+  color: var(--text-error);
+}
+
+.ab-current-prev {
+  width: 100%;
+  height: 160px;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 12px;
+  background: var(--background-secondary);
+}
+
+.ab-current-prev img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  margin: 0 !important;
+}
+
+.is-mobile .autobanner-wrap {
+  border-radius: 8px;
+  margin-bottom: 12px;
+}

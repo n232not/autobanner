@@ -1,0 +1,10 @@
+{
+  "id": "autobanner",
+  "name": "AutoBanner",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Set note banners from any vault folder (specific or random) or from Art Institute of Chicago, The Met, Wikimedia Commons featured pictures, NASA, and tagged notes.",
+  "author": "n232not",
+  "authorUrl": "https://github.com/n232not",
+  "isDesktopOnly": false
+}
