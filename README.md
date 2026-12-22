@@ -8,5 +8,5 @@ Obsidian plugin to set per-note banners (`banner:` frontmatter) from:
 
 ## Usage
 - Hover over a note title (when no banner is set) to click **`+ banner`**, or use Command palette / right-click menu → `AutoBanner: Set banner…`.
-- Hover (or tap on mobile) a banner for `Change`, `Random`, **`Full width` / `Note width`**, **`No fade` / `Fade`**, `B&W`, `Position` (drag vertically), and `Remove`; **drag the bottom edge** (double-click to reset) or use the **Height** slider in `URL / Current` to resize per note.
+- Hover (or tap on mobile) a banner for `Change`, `Random`, and **`⋯`** (`Full width` / `Note width`, `No fade` / `Fade`, `B&W` / `Color`, `Position` drag mode with `Done`, `Remove`); **drag the bottom edge** (double-click to reset) or use the **Height** slider in `URL / Current` to resize per note.
 - All per-note overrides are stored in a single text property: `banner-style` (e.g. `y=64 h=183 full nofade bw`). Legacy `banner-y`/`-h`/`-full`/`-fade`/`-bw` keys are read and migrated automatically on edit.

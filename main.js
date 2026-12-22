@@ -3,6 +3,7 @@ const {
   PluginSettingTab,
   Setting,
   Modal,
+  Menu,
   Notice,
   TFile,
   TFolder,
@@ -247,6 +248,7 @@ class AutoBannerPlugin extends Plugin {
     );
 
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.scheduleRefresh()));
+    this.registerEvent(this.app.workspace.on("file-open", () => this.scheduleRefresh()));
     this.registerEvent(this.app.workspace.on("layout-change", () => this.scheduleRefresh()));
     this.registerEvent(this.app.metadataCache.on("changed", (f) => this.scheduleRefresh(f)));
     this.registerEvent(this.app.vault.on("rename", () => this.scheduleRefresh()));
@@ -905,11 +907,13 @@ class AutoBannerPlugin extends Plugin {
   }
 
   ensureAddButton(host, file) {
-    const headerEl = host.querySelector(".mod-header");
-    const titleEl = headerEl?.querySelector(".inline-title") || host.querySelector(".inline-title");
-    if (!headerEl || !titleEl) return;
-    headerEl.classList.add("ab-has-add");
-    let btn = headerEl.querySelector(":scope > .autobanner-add-btn");
+    // Reading View wraps .inline-title in .mod-header; Live Preview puts .inline-title directly inside .cm-sizer.
+    const titleEl = host.querySelector(".inline-title");
+    if (!titleEl) return;
+    const anchorParent = host.querySelector(".mod-header") || titleEl.parentElement;
+    if (!anchorParent) return;
+    anchorParent.classList.add("ab-has-add");
+    let btn = anchorParent.querySelector(":scope > .autobanner-add-btn");
     if (btn && btn.dataset.path === file.path) return;
     if (btn) btn.remove();
     btn = document.createElement("button");
@@ -922,26 +926,61 @@ class AutoBannerPlugin extends Plugin {
       e.stopPropagation();
       new BannerPickerModal(this.app, this, file).open();
     });
-    headerEl.appendChild(btn);
-    const syncPos = () => this.positionAddBtn(headerEl, titleEl, btn);
-    headerEl.addEventListener("pointerenter", syncPos);
-    requestAnimationFrame(syncPos);
+    anchorParent.appendChild(btn);
+
+    const show = () => {
+      clearTimeout(btn._hideTimer);
+      this.positionAddBtn(anchorParent, titleEl, btn);
+      btn.classList.add("is-visible");
+    };
+    const hideSoon = () => {
+      clearTimeout(btn._hideTimer);
+      btn._hideTimer = setTimeout(() => btn.classList.remove("is-visible"), 220);
+    };
+    // Guard against binding duplicate listeners on the same title element
+    if (!titleEl.dataset.abHoverBound) {
+      titleEl.dataset.abHoverBound = "1";
+      titleEl.addEventListener("pointerenter", () => {
+        const b = anchorParent.querySelector(":scope > .autobanner-add-btn");
+        if (!b) return;
+        clearTimeout(b._hideTimer);
+        this.positionAddBtn(anchorParent, titleEl, b);
+        b.classList.add("is-visible");
+      });
+      titleEl.addEventListener("pointerleave", () => {
+        const b = anchorParent.querySelector(":scope > .autobanner-add-btn");
+        if (!b) return;
+        clearTimeout(b._hideTimer);
+        b._hideTimer = setTimeout(() => b.classList.remove("is-visible"), 220);
+      });
+    }
+    btn.addEventListener("pointerenter", show);
+    btn.addEventListener("pointerleave", hideSoon);
+    requestAnimationFrame(() => this.positionAddBtn(anchorParent, titleEl, btn));
   }
 
   syncEditorFullWidth(wrap, scroller) {
     if (!wrap || !scroller) return;
     const apply = () => {
       if (!wrap.isConnected || !scroller.isConnected) return;
-      const w = scroller.clientWidth;
+      const sizer = wrap.parentElement;
+      if (!sizer) return;
+      const scRect = scroller.getBoundingClientRect();
+      const szRect = sizer.getBoundingClientRect();
+      const w = Math.max(scroller.clientWidth, sizer.clientWidth || 0);
       if (!w) return;
+      const leftOffset = szRect.left - scRect.left + scroller.scrollLeft;
+      const padTop = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
       wrap.style.width = `${w}px`;
-      wrap.style.marginLeft = `calc(50% - ${w / 2}px)`;
-      wrap.style.marginRight = `calc(50% - ${w / 2}px)`;
+      wrap.style.marginLeft = scroller.clientWidth >= (sizer.clientWidth || 0) ? `-${leftOffset}px` : "0px";
+      wrap.style.marginRight = "0px";
+      wrap.style.marginTop = padTop > 0 ? `-${padTop}px` : "";
     };
     apply();
     if (!this.fullWidthObservers.has(wrap)) {
       const ro = new ResizeObserver(apply);
       ro.observe(scroller);
+      if (wrap.parentElement) ro.observe(wrap.parentElement);
       this.fullWidthObservers.set(wrap, ro);
     }
   }
@@ -1026,12 +1065,6 @@ class AutoBannerPlugin extends Plugin {
           wrap.style.marginLeft = "";
           wrap.style.marginRight = "";
         }
-        const bFw = wrap.querySelector("[data-ab-act='full']");
-        if (bFw) bFw.textContent = fullWidth ? "Note width" : "Full width";
-        const bFd = wrap.querySelector("[data-ab-act='fade']");
-        if (bFd) bFd.textContent = fade ? "No fade" : "Fade";
-        const bBw = wrap.querySelector("[data-ab-act='bw']");
-        if (bBw) bBw.textContent = bw ? "Color" : "B&W";
         wrap.dataset.sig = sig;
         continue;
       }
@@ -1075,7 +1108,7 @@ class AutoBannerPlugin extends Plugin {
       img.src = src;
       wrap.appendChild(img);
 
-      // Compact hover/tap controls
+      // Compact hover/tap controls: Change · Random · ⋯ (Done while repositioning)
       const bar = document.createElement("div");
       bar.className = "autobanner-tools";
       const mkBtn = (label, onClick, act) => {
@@ -1087,21 +1120,46 @@ class AutoBannerPlugin extends Plugin {
         b.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          onClick();
+          onClick(e, b);
         });
         bar.appendChild(b);
         return b;
       };
       mkBtn("Change", () => new BannerPickerModal(this.app, this, file).open());
       mkBtn("Random", () => this.applyRandomFromSources(file));
-      mkBtn(fullWidth ? "Note width" : "Full width", () => this.toggleBannerFullWidth(file), "full");
-      mkBtn(fade ? "No fade" : "Fade", () => this.toggleBannerFade(file), "fade");
-      mkBtn(bw ? "Color" : "B&W", () => this.toggleBannerBw(file), "bw");
-      const posBtn = mkBtn("Position", () => {
-        const active = wrap.classList.toggle("is-repositioning");
-        posBtn.textContent = active ? "Done" : "Position";
-      });
-      mkBtn("Remove", () => this.removeBanner(file));
+      const doneBtn = mkBtn("Done", () => {
+        wrap.classList.remove("is-repositioning");
+        doneBtn.style.display = "none";
+      }, "done");
+      doneBtn.style.display = "none";
+      mkBtn("⋯", (e) => {
+        const fmNow = this.app.metadataCache.getFileCache(file)?.frontmatter;
+        const stNow = parseBannerStyle(fmNow);
+        const curFull = typeof stNow.full === "boolean" ? stNow.full : this.settings.fullWidth;
+        const curFade = typeof stNow.fade === "boolean" ? stNow.fade : this.settings.fadeBottom;
+        const curBw = typeof stNow.bw === "boolean" ? stNow.bw : this.settings.defaultGrayscale;
+        const menu = new Menu();
+        menu.addItem((item) =>
+          item.setTitle(curFull ? "Note width" : "Full width").setIcon("maximize-2").onClick(() => this.toggleBannerFullWidth(file))
+        );
+        menu.addItem((item) =>
+          item.setTitle(curFade ? "No fade" : "Fade").setIcon("sun-dim").onClick(() => this.toggleBannerFade(file))
+        );
+        menu.addItem((item) =>
+          item.setTitle(curBw ? "Color" : "B&W").setIcon("contrast").onClick(() => this.toggleBannerBw(file))
+        );
+        menu.addItem((item) =>
+          item.setTitle("Position").setIcon("move-vertical").onClick(() => {
+            const active = wrap.classList.toggle("is-repositioning");
+            doneBtn.style.display = active ? "" : "none";
+          })
+        );
+        menu.addSeparator();
+        menu.addItem((item) =>
+          item.setTitle("Remove").setIcon("trash-2").onClick(() => this.removeBanner(file))
+        );
+        menu.showAtMouseEvent(e);
+      }, "more");
       wrap.appendChild(bar);
 
       // Drag bottom edge to resize banner height per note (double-click resets)

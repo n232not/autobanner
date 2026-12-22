@@ -1,6 +1,8 @@
 /* ── AutoBanner page header ── */
 .autobanner-wrap {
   position: relative;
+  order: -10;
+  flex: none;
   width: 100%;
   height: var(--ab-height, 200px);
   margin: 0 0 16px;
@@ -71,7 +73,8 @@
 }
 
 /* ── "+ banner" hover button next to note title ── */
-.mod-header.ab-has-add {
+.mod-header.ab-has-add,
+.cm-sizer.ab-has-add {
   position: relative;
 }
 
@@ -96,6 +99,7 @@
 }
 
 .mod-header.ab-has-add:hover .autobanner-add-btn,
+.autobanner-add-btn.is-visible,
 .autobanner-add-btn:hover,
 .autobanner-add-btn:focus-visible {
   opacity: 1;

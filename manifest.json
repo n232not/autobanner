@@ -1,7 +1,7 @@
 {
   "id": "autobanner",
   "name": "AutoBanner",
-  "version": "1.5.0",
+  "version": "1.6.1",
   "minAppVersion": "1.5.0",
   "description": "Set note banners from any vault folder or 15 open-access & API-key sources (AIC, The Met, CMA, V&A, Bing daily, LoC, NASA, Wikimedia, Unsplash, Pexels, tagged notes).",
   "author": "n232not",
