@@ -1006,6 +1006,33 @@ class AutoBannerPlugin extends Plugin {
     }
   }
 
+  syncPreviewFullWidth(wrap, pv) {
+    if (!wrap || !pv) return;
+    const apply = () => {
+      if (!wrap.isConnected || !pv.isConnected) return;
+      const cs = getComputedStyle(pv);
+      const padT = parseFloat(cs.paddingTop) || 0;
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      wrap.style.marginTop = padT > 0 ? `-${padT}px` : "";
+      if (padL > 0 || padR > 0) {
+        wrap.style.width = `calc(100% + ${padL + padR}px)`;
+        wrap.style.marginLeft = `-${padL}px`;
+        wrap.style.marginRight = `-${padR}px`;
+      } else {
+        wrap.style.width = "100%";
+        wrap.style.marginLeft = "";
+        wrap.style.marginRight = "";
+      }
+    };
+    apply();
+    if (!this.fullWidthObservers.has(wrap)) {
+      const ro = new ResizeObserver(apply);
+      ro.observe(pv);
+      this.fullWidthObservers.set(wrap, ro);
+    }
+  }
+
   renderLeaf(leaf) {
     const view = leaf?.view;
     const file = view?.file;
@@ -1075,9 +1102,8 @@ class AutoBannerPlugin extends Plugin {
         wrap.style.setProperty("--ab-height", `${height}px`);
         wrap.style.setProperty("--ab-pos-y", `${posY}%`);
         if (fullWidth) {
-          const padTop = parseFloat(getComputedStyle(outer).paddingTop) || 0;
-          wrap.style.marginTop = padTop > 0 ? `-${padTop}px` : "";
           if (mode === "edit") this.syncEditorFullWidth(wrap, outer);
+          else this.syncPreviewFullWidth(wrap, outer);
         } else {
           const oldRo = this.fullWidthObservers.get(wrap);
           if (oldRo) { oldRo.disconnect(); this.fullWidthObservers.delete(wrap); }
@@ -1258,7 +1284,10 @@ class AutoBannerPlugin extends Plugin {
       });
 
       mountParent.insertBefore(wrap, mountParent.firstChild);
-      if (mode === "edit" && fullWidth) this.syncEditorFullWidth(wrap, outer);
+      if (fullWidth) {
+        if (mode === "edit") this.syncEditorFullWidth(wrap, outer);
+        else this.syncPreviewFullWidth(wrap, outer);
+      }
     }
   }
 }
