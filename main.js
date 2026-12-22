@@ -914,7 +914,10 @@ class AutoBannerPlugin extends Plugin {
     if (!anchorParent) return;
     anchorParent.classList.add("ab-has-add");
     let btn = anchorParent.querySelector(":scope > .autobanner-add-btn");
-    if (btn && btn.dataset.path === file.path) return;
+    if (btn && btn.dataset.path === file.path) {
+      this.positionAddBtn(anchorParent, titleEl, btn);
+      return;
+    }
     if (btn) btn.remove();
     btn = document.createElement("button");
     btn.type = "button";
@@ -935,24 +938,42 @@ class AutoBannerPlugin extends Plugin {
     };
     const hideSoon = () => {
       clearTimeout(btn._hideTimer);
-      btn._hideTimer = setTimeout(() => btn.classList.remove("is-visible"), 220);
+      btn._hideTimer = setTimeout(() => btn.classList.remove("is-visible"), 260);
     };
-    // Guard against binding duplicate listeners on the same title element
-    if (!titleEl.dataset.abHoverBound) {
-      titleEl.dataset.abHoverBound = "1";
-      titleEl.addEventListener("pointerenter", () => {
+    // Bind once per anchorParent using pointermove/pointerover so it works even if cursor is already inside the title area
+    if (!anchorParent.dataset.abHoverBound) {
+      anchorParent.dataset.abHoverBound = "1";
+      const onPointer = (e) => {
+        const b = anchorParent.querySelector(":scope > .autobanner-add-btn");
+        const t = anchorParent.querySelector(".inline-title");
+        if (!b || !t) return;
+        const inBtn = e.target === b || b.contains(e.target);
+        const inHeader =
+          inBtn ||
+          e.target === t ||
+          t.contains(e.target) ||
+          !!e.target.closest?.(".lynx-strip, .mod-header, .metadata-container");
+        if (inHeader) {
+          // Only show if hovering near the top title/metadata band (not deep in the note body)
+          const tRect = t.getBoundingClientRect();
+          const nearTop = e.clientY >= tRect.top - 48 && e.clientY <= tRect.bottom + 40;
+          if (inBtn || nearTop) {
+            clearTimeout(b._hideTimer);
+            this.positionAddBtn(anchorParent, t, b);
+            b.classList.add("is-visible");
+            return;
+          }
+        }
+        clearTimeout(b._hideTimer);
+        b._hideTimer = setTimeout(() => b.classList.remove("is-visible"), 260);
+      };
+      anchorParent.addEventListener("pointermove", onPointer, { passive: true });
+      anchorParent.addEventListener("pointerleave", () => {
         const b = anchorParent.querySelector(":scope > .autobanner-add-btn");
         if (!b) return;
         clearTimeout(b._hideTimer);
-        this.positionAddBtn(anchorParent, titleEl, b);
-        b.classList.add("is-visible");
-      });
-      titleEl.addEventListener("pointerleave", () => {
-        const b = anchorParent.querySelector(":scope > .autobanner-add-btn");
-        if (!b) return;
-        clearTimeout(b._hideTimer);
-        b._hideTimer = setTimeout(() => b.classList.remove("is-visible"), 220);
-      });
+        b._hideTimer = setTimeout(() => b.classList.remove("is-visible"), 260);
+      }, { passive: true });
     }
     btn.addEventListener("pointerenter", show);
     btn.addEventListener("pointerleave", hideSoon);

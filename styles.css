@@ -80,7 +80,7 @@
 
 .autobanner-add-btn {
   position: absolute;
-  z-index: 5;
+  z-index: 10;
   border: none !important;
   border-radius: 6px !important;
   padding: 2px 8px !important;
@@ -98,7 +98,9 @@
   transition: opacity 0.14s ease, color 0.12s ease, background 0.12s ease;
 }
 
-.mod-header.ab-has-add:hover .autobanner-add-btn,
+.mod-header.ab-has-add:hover > .autobanner-add-btn,
+.cm-sizer.ab-has-add > .inline-title:hover ~ .autobanner-add-btn,
+.cm-sizer.ab-has-add > .lynx-strip:hover ~ .autobanner-add-btn,
 .autobanner-add-btn.is-visible,
 .autobanner-add-btn:hover,
 .autobanner-add-btn:focus-visible {
