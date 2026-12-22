@@ -106,8 +106,7 @@ body .cm-content .autobanner-wrap.is-bw > .autobanner-img {
 }
 
 /* ── "+ banner" hover button next to note title ── */
-.mod-header.ab-has-add,
-.cm-sizer.ab-has-add {
+.ab-has-add {
   position: relative;
 }
 
@@ -149,6 +148,14 @@ body .cm-content .autobanner-wrap.is-bw > .autobanner-img {
 .autobanner-add-btn:hover {
   color: var(--text-normal) !important;
   background: var(--background-modifier-border-hover, var(--background-modifier-hover)) !important;
+}
+
+.autobanner-add-btn.is-stacked {
+  position: static !important;
+  display: inline-flex !important;
+  align-items: center;
+  align-self: flex-start;
+  margin: 0 0 6px 0 !important;
 }
 
 .is-mobile .autobanner-add-btn {

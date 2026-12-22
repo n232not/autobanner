@@ -188,6 +188,7 @@ class AutoBannerPlugin extends Plugin {
     this.fallbacks = new Map();
     this.refreshTimer = null;
     this.fullWidthObservers = new Map();
+    this.addBtnObservers = new Map();
 
     this.addSettingTab(new AutoBannerSettingTab(this.app, this));
 
@@ -259,6 +260,8 @@ class AutoBannerPlugin extends Plugin {
     clearTimeout(this.refreshTimer);
     for (const ro of this.fullWidthObservers.values()) ro.disconnect();
     this.fullWidthObservers.clear();
+    for (const ro of this.addBtnObservers.values()) ro.disconnect();
+    this.addBtnObservers.clear();
     document.querySelectorAll(".autobanner-wrap, .autobanner-add-btn").forEach((el) => el.remove());
     document.querySelectorAll(".ab-has-add").forEach((el) => el.classList.remove("ab-has-add"));
   }
@@ -872,37 +875,75 @@ class AutoBannerPlugin extends Plugin {
         this.fullWidthObservers.delete(el);
       }
     }
+    for (const [el, ro] of this.addBtnObservers.entries()) {
+      if (!el.isConnected) {
+        ro.disconnect();
+        this.addBtnObservers.delete(el);
+      }
+    }
   }
 
   positionAddBtn(headerEl, titleEl, btn) {
-    if (!headerEl || !titleEl || !btn) return;
+    if (!headerEl || !titleEl || !btn || !headerEl.isConnected || !titleEl.isConnected) return;
     const hRect = headerEl.getBoundingClientRect();
-    if (!hRect.width) return;
-    let rightEdge = 0;
+    const tRect = titleEl.getBoundingClientRect();
+    if (!hRect.width || !tRect.height) return;
+    // Absolute coordinates are relative to anchorParent's padding box
+    const originX = hRect.left + headerEl.clientLeft;
+    const originY = hRect.top + headerEl.clientTop;
+    const titleLeft = Math.max(0, tRect.left - originX);
+
+    let lastRect = null;
     const walker = document.createTreeWalker(titleEl, NodeFilter.SHOW_TEXT);
     let lastNode = null;
-    while (walker.nextNode()) lastNode = walker.currentNode;
-    if (lastNode && lastNode.textContent.trim().length > 0) {
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent?.trim().length > 0) lastNode = walker.currentNode;
+    }
+    if (lastNode) {
       const range = document.createRange();
       range.selectNodeContents(lastNode);
-      const rects = range.getClientRects();
-      const lastRect = rects[rects.length - 1];
-      if (lastRect) rightEdge = lastRect.right - hRect.left;
-    } else {
-      const tRect = titleEl.getBoundingClientRect();
-      rightEdge = tRect.left - hRect.left + Math.min(tRect.width, 120);
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+      if (rects.length) lastRect = rects[rects.length - 1];
     }
-    const tRect = titleEl.getBoundingClientRect();
+
+    const rightEdge = lastRect
+      ? lastRect.right - originX
+      : Math.min(tRect.right - originX, titleLeft + Math.min(tRect.width, 120));
     const btnW = btn.offsetWidth || 72;
     const btnH = btn.offsetHeight || 22;
-    const maxLeft = Math.max(0, hRect.width - btnW);
+    const padRight = parseFloat(getComputedStyle(headerEl).paddingRight) || 0;
+    const maxLeft = Math.max(0, headerEl.clientWidth - padRight - btnW);
     const fitsBeside = rightEdge + 10 <= maxLeft;
+
     if (fitsBeside) {
-      btn.style.left = `${Math.max(0, rightEdge + 10)}px`;
-      btn.style.top = `${Math.max(0, tRect.top - hRect.top + (Math.min(tRect.height, 44) - btnH) / 2)}px`;
+      if (btn.classList.contains("is-stacked")) {
+        btn.classList.remove("is-stacked");
+        headerEl.appendChild(btn);
+      }
+      const lineTop = lastRect ? lastRect.top - originY : tRect.top - originY;
+      const lineH = lastRect ? lastRect.height : Math.min(tRect.height, 44);
+      btn.style.left = `${Math.max(0, Math.min(maxLeft, rightEdge + 10))}px`;
+      btn.style.top = `${Math.max(0, lineTop + (lineH - btnH) / 2)}px`;
     } else {
-      btn.style.left = "0px";
-      btn.style.top = `${Math.max(-btnH - 2, tRect.top - hRect.top - btnH - 4)}px`;
+      const spaceAbove = tRect.top - originY;
+      if (spaceAbove >= btnH + 6) {
+        if (btn.classList.contains("is-stacked")) {
+          btn.classList.remove("is-stacked");
+          headerEl.appendChild(btn);
+        }
+        btn.style.left = `${Math.max(0, Math.min(maxLeft, titleLeft))}px`;
+        btn.style.top = `${Math.max(0, spaceAbove - btnH - 4)}px`;
+      } else {
+        // Put in normal flow right above title so narrow/iPad panes never clip into the toolbar
+        if (!btn.classList.contains("is-stacked")) {
+          btn.classList.add("is-stacked");
+          btn.style.left = "";
+          btn.style.top = "";
+          if (titleEl.parentElement === headerEl && btn.nextSibling !== titleEl) {
+            headerEl.insertBefore(btn, titleEl);
+          }
+        }
+      }
     }
   }
 
@@ -977,7 +1018,21 @@ class AutoBannerPlugin extends Plugin {
     }
     btn.addEventListener("pointerenter", show);
     btn.addEventListener("pointerleave", hideSoon);
-    requestAnimationFrame(() => this.positionAddBtn(anchorParent, titleEl, btn));
+    const resync = () => {
+      if (!btn.isConnected || !titleEl.isConnected) return;
+      this.positionAddBtn(anchorParent, titleEl, btn);
+    };
+    titleEl.addEventListener("input", resync, { passive: true });
+    if (!this.addBtnObservers.has(btn)) {
+      const ro = new ResizeObserver(resync);
+      ro.observe(anchorParent);
+      ro.observe(titleEl);
+      this.addBtnObservers.set(btn, ro);
+    }
+    document.fonts?.ready?.then(resync);
+    requestAnimationFrame(resync);
+    setTimeout(resync, 150);
+    setTimeout(resync, 500);
   }
 
   syncEditorFullWidth(wrap, scroller) {
