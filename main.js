@@ -64,6 +64,7 @@ const DEFAULT_SETTINGS = {
   defaultGrayscale: false,
   skipDashboardNotes: true,
   defaultPositionY: 50,
+  iconOffsetY: -14,
   fullWidth: false,
   unsplashApiKey: "",
   pexelsApiKey: "",
@@ -126,6 +127,32 @@ function parseBannerStyle(fm) {
     }
   }
   return out;
+}
+
+function parseBannerIcon(fm) {
+  const raw = fm?.["banner-icon"] ? String(fm["banner-icon"]).trim() : "";
+  if (!raw) return { icon: "", size: null, y: null };
+  const parts = raw.split("|").map((s) => s.trim());
+  const icon = parts[0] || "";
+  let size = typeof fm?.["banner-icon-size"] === "number" ? fm["banner-icon-size"] : null;
+  let y = typeof fm?.["banner-icon-y"] === "number" ? fm["banner-icon-y"] : null;
+  if (parts.length > 1) {
+    const rest = parts.slice(1).join(" ");
+    const sm = rest.match(/size\s*=\s*(-?\d+)/i);
+    const ym = rest.match(/y\s*=\s*(-?\d+)/i);
+    if (sm) size = Number(sm[1]);
+    if (ym) y = Number(ym[1]);
+  }
+  return { icon, size, y };
+}
+
+function serializeBannerIcon({ icon, size, y }) {
+  const base = (icon || "").trim();
+  if (!base) return "";
+  const opts = [];
+  if (typeof size === "number") opts.push(`size=${Math.max(24, Math.min(140, Math.round(size)))}`);
+  if (typeof y === "number") opts.push(`y=${Math.max(-100, Math.min(80, Math.round(y)))}`);
+  return opts.length ? `${base} | ${opts.join(" ")}` : base;
 }
 
 function serializeBannerStyle(obj) {
@@ -236,6 +263,17 @@ class AutoBannerPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "set-note-icon",
+      name: "Set note icon…",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || file.extension !== "md") return false;
+        if (!checking) new BannerPickerModal(this.app, this, file, "icon").open();
+        return true;
+      },
+    });
+
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
         if (!(file instanceof TFile) || file.extension !== "md") return;
@@ -243,7 +281,13 @@ class AutoBannerPlugin extends Plugin {
           item
             .setTitle("AutoBanner: Set banner…")
             .setIcon("image")
-            .onClick(() => new BannerPickerModal(this.app, this, file).open());
+            .onClick(() => new BannerPickerModal(this.app, this, file, "folder").open());
+        });
+        menu.addItem((item) => {
+          item
+            .setTitle("AutoBanner: Set icon…")
+            .setIcon("smile")
+            .onClick(() => new BannerPickerModal(this.app, this, file, "icon").open());
         });
       })
     );
@@ -744,6 +788,134 @@ class AutoBannerPlugin extends Plugin {
     this.scheduleRefresh();
   }
 
+  async setNoteIcon(noteFile, icon) {
+    const val = (icon || "").trim();
+    await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
+      delete fm["banner-icon-y"];
+      delete fm["banner-icon-size"];
+      if (!val) {
+        delete fm["banner-icon"];
+        return;
+      }
+      const cur = parseBannerIcon(fm);
+      fm["banner-icon"] = serializeBannerIcon({ icon: val, size: cur.size, y: cur.y });
+    });
+    this.scheduleRefresh();
+  }
+
+  async setNoteIconStyle(noteFile, patch) {
+    await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
+      const cur = parseBannerIcon(fm);
+      delete fm["banner-icon-y"];
+      delete fm["banner-icon-size"];
+      if (!cur.icon) return;
+      const next = {
+        icon: cur.icon,
+        size: "size" in patch ? (typeof patch.size === "number" ? patch.size : null) : cur.size,
+        y: "y" in patch ? (typeof patch.y === "number" ? patch.y : null) : cur.y,
+      };
+      fm["banner-icon"] = serializeBannerIcon(next);
+    });
+    this.scheduleRefresh();
+  }
+
+  async removeNoteIcon(noteFile) {
+    await this.setNoteIcon(noteFile, "");
+  }
+
+  mountNoteIcon(parent, file, iconVal, hasBanner) {
+    const fmNow = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
+    const parsedIcon = parseBannerIcon(fmNow);
+    const iconSize = typeof parsedIcon.size === "number" ? Math.max(24, Math.min(140, parsedIcon.size)) : null;
+    const iconYOverride = typeof parsedIcon.y === "number" ? parsedIcon.y : null;
+    const applySize = (el) => {
+      if (iconSize !== null) {
+        el.style.setProperty("font-size", `${iconSize}px`, "important");
+        const box = Math.round(iconSize * 1.22);
+        el.style.setProperty("width", `${box}px`, "important");
+        if (!hasBanner) el.style.setProperty("height", `${box}px`, "important");
+      } else {
+        el.style.removeProperty("font-size");
+        el.style.removeProperty("width");
+        if (!hasBanner) el.style.removeProperty("height");
+      }
+    };
+    const allExisting = Array.from(parent.querySelectorAll(".autobanner-icon"));
+    if (!iconVal) {
+      allExisting.forEach((n) => n.remove());
+      return;
+    }
+    const existing = allExisting[0];
+    if (allExisting.length > 1) {
+      allExisting.slice(1).forEach((n) => n.remove());
+    }
+    const alignIcon = (el) => {
+      if (!el?.isConnected || !hasBanner) return;
+      const leafContent = parent.closest(".workspace-leaf-content") || parent;
+      const wraps = Array.from(leafContent.querySelectorAll(".autobanner-wrap"));
+      const wrap = wraps.find((w) => {
+        const r = w.getBoundingClientRect();
+        return r.height > 0 && w.closest(".markdown-preview-view, .markdown-source-view") === el.closest(".markdown-preview-view, .markdown-source-view");
+      });
+      if (!wrap) return;
+      const prevTx = Number(el.dataset.tx || 0);
+      const prevTy = Number(el.dataset.ty || 0);
+      const wr = wrap.getBoundingClientRect();
+      const ir = el.getBoundingClientRect();
+      if (!ir.height || !wr.height) return;
+      const baseTop = ir.top - prevTy;
+      const baseLeft = ir.left - prevTx;
+      const offset = iconYOverride !== null ? iconYOverride : (typeof this.settings.iconOffsetY === "number" ? this.settings.iconOffsetY : -14);
+      const dy = Math.round(wr.bottom - (baseTop + ir.height / 2)) + offset;
+      const titleEl = parent.querySelector(".inline-title");
+      const dx = titleEl ? Math.round(titleEl.getBoundingClientRect().left - baseLeft) : 0;
+      if (dx !== prevTx || dy !== prevTy) {
+        el.dataset.tx = String(dx);
+        el.dataset.ty = String(dy);
+        el.style.transform = `translate(${dx}px, ${dy}px)`;
+      }
+    };
+    if (existing && existing.dataset.icon === iconVal && existing.dataset.hasBanner === String(hasBanner)) {
+      applySize(existing);
+      if (hasBanner) requestAnimationFrame(() => alignIcon(existing));
+      return;
+    }
+    existing?.remove();
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "autobanner-icon" + (hasBanner ? " is-on-banner" : " is-standalone");
+    el.dataset.icon = iconVal;
+    el.dataset.hasBanner = String(hasBanner);
+    el.title = "Change note icon";
+    if (iconVal.startsWith("lucide:")) {
+      const iconName = iconVal.slice(7).trim();
+      el.classList.add("is-lucide");
+      try {
+        setIcon(el, iconName);
+      } catch {
+        el.textContent = iconName;
+      }
+    } else {
+      el.textContent = iconVal;
+    }
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      new BannerPickerModal(this.app, this, file, "icon").open();
+    });
+    applySize(el);
+    if (hasBanner) {
+      const titleEl = parent.querySelector(".inline-title");
+      const modHeader = parent.querySelector(".mod-header");
+      if (modHeader) modHeader.insertBefore(el, modHeader.firstChild);
+      else if (titleEl) parent.insertBefore(el, titleEl);
+      else parent.insertBefore(el, parent.firstChild);
+      requestAnimationFrame(() => alignIcon(el));
+    } else {
+      parent.insertBefore(el, parent.firstChild);
+    }
+  }
+
   async removeBanner(noteFile) {
     const key = this.settings.frontmatterKey || "banner";
     await this.app.fileManager.processFrontMatter(noteFile, (fm) => {
@@ -867,7 +1039,7 @@ class AutoBannerPlugin extends Plugin {
   }
 
   cleanupHost(container) {
-    container?.querySelectorAll(".autobanner-wrap, .autobanner-add-btn").forEach((el) => el.remove());
+    container?.querySelectorAll(".autobanner-wrap, .autobanner-add-btn, .autobanner-icon").forEach((el) => el.remove());
     container?.querySelectorAll(".ab-has-add").forEach((el) => el.classList.remove("ab-has-add"));
     for (const [el, ro] of this.fullWidthObservers.entries()) {
       if (!el.isConnected) {
@@ -947,29 +1119,46 @@ class AutoBannerPlugin extends Plugin {
     }
   }
 
-  ensureAddButton(host, file) {
+  ensureAddButton(host, file, opts = { showBanner: true, showIcon: true }) {
+    const showBanner = opts.showBanner !== false;
+    const showIcon = opts.showIcon !== false;
     // Reading View wraps .inline-title in .mod-header; Live Preview puts .inline-title directly inside .cm-sizer.
     const titleEl = host.querySelector(".inline-title");
     if (!titleEl) return;
     const anchorParent = host.querySelector(".mod-header") || titleEl.parentElement;
     if (!anchorParent) return;
+    if (!showBanner && !showIcon) {
+      anchorParent.querySelector(":scope > .autobanner-add-btn")?.remove();
+      anchorParent.classList.remove("ab-has-add");
+      return;
+    }
+    const modeSig = `${file.path}|${showBanner ? 1 : 0}|${showIcon ? 1 : 0}`;
     anchorParent.classList.add("ab-has-add");
     let btn = anchorParent.querySelector(":scope > .autobanner-add-btn");
-    if (btn && btn.dataset.path === file.path) {
+    if (btn && btn.dataset.modeSig === modeSig) {
       this.positionAddBtn(anchorParent, titleEl, btn);
       return;
     }
     if (btn) btn.remove();
-    btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "autobanner-add-btn";
-    btn.textContent = "+ banner";
+    btn = document.createElement("div");
+    btn.className = "autobanner-add-btn autobanner-add-group";
     btn.dataset.path = file.path;
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      new BannerPickerModal(this.app, this, file).open();
-    });
+    btn.dataset.modeSig = modeSig;
+
+    const mkAdd = (label, tab) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "autobanner-add-chip";
+      b.textContent = label;
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        new BannerPickerModal(this.app, this, file, tab).open();
+      });
+      return b;
+    };
+    if (showBanner) btn.appendChild(mkAdd("+ banner", "folder"));
+    if (showIcon) btn.appendChild(mkAdd("+ icon", "icon"));
     anchorParent.appendChild(btn);
 
     const show = () => {
@@ -1116,19 +1305,25 @@ class AutoBannerPlugin extends Plugin {
     }
 
     const info = parseBannerValue(fm?.[this.settings.frontmatterKey || "banner"]);
+    const iconVal = parseBannerIcon(fm).icon;
     const src = this.resolveBannerSrc(info, file);
     if (!src) {
       contentEl.querySelectorAll(".autobanner-wrap").forEach((el) => el.remove());
       for (const [el, ro] of this.fullWidthObservers.entries()) {
         if (!el.isConnected) { ro.disconnect(); this.fullWidthObservers.delete(el); }
       }
-      for (const { host } of targets) this.ensureAddButton(host, file);
+      for (const { host } of targets) {
+        this.ensureAddButton(host, file, { showBanner: true, showIcon: !iconVal });
+        this.mountNoteIcon(host, file, iconVal, false);
+      }
       return;
     }
 
-    // Banner exists → remove any "+ banner" buttons
-    contentEl.querySelectorAll(".autobanner-add-btn").forEach((el) => el.remove());
-    contentEl.querySelectorAll(".ab-has-add").forEach((el) => el.classList.remove("ab-has-add"));
+    // Banner exists → show "+ icon" only if no icon is set; remove standalone icons
+    contentEl.querySelectorAll(".autobanner-icon.is-standalone").forEach((el) => el.remove());
+    for (const { host } of targets) {
+      this.ensureAddButton(host, file, { showBanner: false, showIcon: !iconVal });
+    }
 
     const st = parseBannerStyle(fm);
     const posY = typeof st.y === "number" ? st.y : this.settings.defaultPositionY;
@@ -1168,6 +1363,7 @@ class AutoBannerPlugin extends Plugin {
           wrap.style.marginRight = "";
         }
         wrap.dataset.sig = sig;
+        this.mountNoteIcon(host, file, iconVal, true);
         continue;
       }
 
@@ -1250,6 +1446,24 @@ class AutoBannerPlugin extends Plugin {
         menu.addItem((item) =>
           item.setTitle(curBw ? "Color" : "B&W").setIcon("contrast").onClick(() => this.toggleBannerBw(file))
         );
+        menu.addItem((item) =>
+          item.setTitle(iconVal ? "Change icon…" : "Add icon…").setIcon("smile").onClick(() => new BannerPickerModal(this.app, this, file, "icon").open())
+        );
+        if (/^https?:\/\//i.test(src)) {
+          const destFolder = this.settings.bannerFolder || "_banners";
+          menu.addItem((item) =>
+            item.setTitle(`Save to "${destFolder}"`).setIcon("download").onClick(async () => {
+              try {
+                new Notice(`Downloading banner to "${destFolder}"…`);
+                const saved = await this.downloadToFolder(src, file.basename, destFolder);
+                await this.applyBannerItem(file, { kind: "file", file: saved });
+                new Notice(`Saved: ${saved.path}`);
+              } catch (err) {
+                new Notice(`Download failed: ${err?.message || err}`);
+              }
+            })
+          );
+        }
         menu.addItem((item) =>
           item.setTitle("Position").setIcon("move-vertical").onClick(() => {
             const active = wrap.classList.toggle("is-repositioning");
@@ -1339,6 +1553,7 @@ class AutoBannerPlugin extends Plugin {
       });
 
       mountParent.insertBefore(wrap, mountParent.firstChild);
+      this.mountNoteIcon(host, file, iconVal, true);
       if (fullWidth) {
         if (mode === "edit") this.syncEditorFullWidth(wrap, outer);
         else this.syncPreviewFullWidth(wrap, outer);
@@ -1347,12 +1562,76 @@ class AutoBannerPlugin extends Plugin {
   }
 }
 
+const AB_EMOJI_CATS = [
+  { id: "smileys", icon: "😀", label: "Smileys", keys: "smile happy face laugh sad angry love mood emotion", emojis: [
+    "😀","😃","😄","😁","😆","😅","🤣","😂","🙂","🙃","😉","😊","😇","🥰","😍","🤩","😘","😗","😚","😙",
+    "🥲","😋","😛","😜","🤪","😝","🤑","🤗","🤭","🤫","🤔","🤐","🤨","😐","😑","😶","😏","😒","🙄","😬",
+    "😌","😔","😪","🤤","😴","😷","🤒","🤕","🤢","🤮","🤧","🥵","🥶","🥴","😵","🤯","🤠","🥳","🥸","😎",
+    "🤓","🧐","😕","😟","🙁","😮","😯","😲","😳","🥺","😦","😧","😨","😰","😥","😢","😭","😱","😖","😣",
+    "😞","😓","😩","😫","🥱","😤","😡","😠","🤬","😈","👿","💀","☠️","💩","🤡","👻","👽","👾","🤖","😺",
+  ]},
+  { id: "people", icon: "👋", label: "People", keys: "hand wave body person people doctor health gesture", emojis: [
+    "👋","🤚","🖐️","✋","🖖","👌","🤌","🤏","✌️","🤞","🤟","🤘","🤙","👈","👉","👆","👇","☝️","👍","👎",
+    "✊","👊","🤛","🤜","👏","🙌","👐","🤲","🤝","🙏","✍️","💅","💪","🦵","🦶","👂","🦻","👃","🧠","🫀",
+    "🫁","🦷","🦴","👀","👁️","👅","👄","👶","🧒","👦","👧","🧑","👨","👩","🧓","👴","👵","🧑‍⚕️","👨‍⚕️","👩‍⚕️",
+    "🧑‍🎓","👨‍🎓","👩‍🎓","🧑‍🏫","🧑‍💻","🧑‍🔬","🧑‍🎨","🧑‍🚀","🧑‍🍳","🏃","🚶","🧘","💃","🕺","🫂","👥","👤","🗣️",
+  ]},
+  { id: "nature", icon: "🌿", label: "Nature", keys: "animal plant flower tree leaf weather sun moon cloud water fire nature", emojis: [
+    "🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐻‍❄️","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊","🐔",
+    "🐧","🐦","🦅","🦉","🦇","🐺","🐴","🦄","🐝","🐛","🦋","🐌","🐞","🐜","🐢","🐍","🦎","🦖","🦕","🐙",
+    "🦑","🐬","🐳","🐋","🦈","🐊","🦓","🦒","🐘","🐪","🦘","🐕","🐈","🐓","🦚","🦜","🦢","🦩","🐇","🦔",
+    "🌵","🎄","🌲","🌳","🌴","🌱","🌿","☘️","🍀","🎍","🎋","🍃","🍂","🍁","🍄","🌾","💐","🌷","🌹","🥀",
+    "🌺","🌸","🌼","🌻","☀️","🌤️","⛅","🌥️","☁️","🌦️","🌧️","⛈️","🌩️","🌨️","❄️","🌬️","🌪️","🌫️","🌈","🌊",
+    "💧","🔥","⚡","✨","🌟","⭐","💫","☄️","🌙","🌛","🌜","🌝","🌍","🌎","🌏","🪐","🌌","🏔️","⛰️","🌋",
+  ]},
+  { id: "food", icon: "🍎", label: "Food", keys: "food drink fruit coffee tea meal snack sweet", emojis: [
+    "🍎","🍐","🍊","🍋","🍌","🍉","🍇","🍓","🫐","🍈","🍒","🍑","🥭","🍍","🥥","🥝","🍅","🍆","🥑","🥦",
+    "🥬","🥒","🌶️","🌽","🥕","🧄","🧅","🥔","🍠","🥐","🥯","🍞","🥖","🥨","🧀","🥚","🍳","🧈","🥞","🧇",
+    "🥓","🥩","🍗","🍖","🌭","🍔","🍟","🍕","🫓","🥪","🌮","🌯","🥗","🍜","🍝","🍣","🍱","🥟","🍚","🍛",
+    "🍦","🍧","🍨","🍩","🍪","🎂","🍰","🧁","🥧","🍫","🍬","🍭","🍯","☕","🍵","🧃","🥤","🧋","🍺","🍷",
+  ]},
+  { id: "travel", icon: "✈️", label: "Places", keys: "travel place building house hospital school car plane city world", emojis: [
+    "🏠","🏡","🏢","🏣","🏤","🏥","🏦","🏨","🏩","🏪","🏫","🏬","🏭","🏯","🏰","🗼","🗽","⛪","🕌","🏛️",
+    "🏕️","🏖️","🏜️","🏝️","🏟️","🎡","🎢","🎠","⛲","🌅","🌄","🌃","🏙️","🌆","🌉","🚗","🚕","🚙","🚌","🏎️",
+    "🚑","🚒","🚲","🛴","🛵","🏍️","🚂","🚆","🚇","✈️","🛫","🛬","🚀","🛸","🚁","⛵","🚢","⚓","🗺️","🧭",
+  ]},
+  { id: "activities", icon: "⚽", label: "Activity", keys: "sport game music art hobby trophy fun party", emojis: [
+    "⚽","🏀","🏈","⚾","🥎","🎾","🏐","🏉","🥏","🎱","🏓","🏸","🏒","🥊","🥋","⛳","🏹","🎣","🤿","🎿",
+    "🏂","🏋️","🚴","🏊","🤸","🎯","🎮","🕹️","🎲","🧩","♟️","🎭","🎨","🖌️","🎬","🎤","🎧","🎼","🎹","🥁",
+    "🎷","🎺","🎸","🎻","🎪","🎟️","🎫","🏆","🥇","🥈","🥉","🏅","🎖️","🎗️","🎉","🎊","🎈","🎁","🎀","🎂",
+  ]},
+  { id: "objects", icon: "💡", label: "Objects", keys: "study note book medical pill science tool tech office work", emojis: [
+    "🩺","💊","💉","🩸","🩹","🩻","🌡️","🧪","🧫","🧬","🔬","🔭","📡","⚕️","💡","🔦","🕯️","🔋","🔌","💻",
+    "🖥️","🖨️","⌨️","🖱️","📱","📞","☎️","📺","📻","🎙️","📷","📸","🎥","🔍","🔎","📚","📖","📕","📗","📘",
+    "📙","📓","📔","📒","📝","🗒️","📄","📃","📑","📊","📈","📉","📋","📌","📍","📎","🖇️","📏","📐","✂️",
+    "🗂️","📁","📂","🗃️","🗄️","🗑️","🔒","🔓","🔑","🗝️","🔨","🛠️","⚙️","🔧","🔩","⚖️","🧲","⏰","⏱️","⏲️",
+    "🕰️","⌛","⏳","🗓️","📅","📆","✉️","📧","📦","🏷️","🔖","✏️","🖊️","🖋️","🖌️","🖍️","💰","💳","💎","👑",
+  ]},
+  { id: "symbols", icon: "✨", label: "Symbols", keys: "heart arrow check warning star flag shape color symbol", emojis: [
+    "❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","❣️","💕","💞","💓","💗","💖","💘","💝","💟","☮️",
+    "✝️","☪️","🕉️","☸️","✡️","☯️","✅","☑️","✔️","❌","❎","➕","➖","➗","✖️","❓","❔","❕","❗","‼️",
+    "⁉️","⚠️","🚫","⛔","♻️","💯","🔔","🔕","🎵","🎶","💤","💬","💭","🗯️","🔴","🟠","🟡","🟢","🔵","🟣",
+    "⚫","⚪","🟤","🔺","🔻","🔸","🔹","🔶","🔷","▪️","▫️","◼️","◻️","⭐","🌟","✨","⚡","🔥","💥","💫",
+    "⬆️","↗️","➡️","↘️","⬇️","↙️","⬅️","↖️","↕️","↔️","↩️","↪️","🔄","🔀","🔁","▶️","⏸️","⏹️","⏺️","🏁",
+    "🚩","🏴","🏳️","🇺🇸","🇮🇳","🇬🇧","🇨🇦","🇯🇵","🇰🇷","🇫🇷","🇩🇪","🇪🇸","🇮🇹","🇧🇷","🇦🇺","🇲🇽","🇨🇳","🇪🇺",
+  ]},
+];
+
+const AB_LUCIDE_ICONS = [
+  "brain","heart","activity","pill","stethoscope","flask-conical","microscope",
+  "book-open","notebook","file-text","bookmark","star","flame","target",
+  "check-circle","calendar","clock","compass","sparkles","zap","shield",
+  "layers","folder","globe","code","lightbulb","award","flag","pin",
+  "paperclip","music","camera","image","map-pin","sun","moon","cloud",
+  "coffee","anchor","atom","search","pen-line","graduation-cap","clipboard-list",
+];
+
 class BannerPickerModal extends Modal {
-  constructor(app, plugin, noteFile) {
+  constructor(app, plugin, noteFile, initialTab = "folder") {
     super(app);
     this.plugin = plugin;
     this.noteFile = noteFile;
-    this.tab = "folder";
+    this.tab = initialTab;
     this.selectedFolder = plugin.settings.bannerFolder || "/";
     this.selectedSource = "aic";
     this.sourceTag = plugin.settings.tagQuery || "banner";
@@ -1361,7 +1640,7 @@ class BannerPickerModal extends Modal {
 
   onOpen() {
     this.modalEl.addClass("autobanner-modal");
-    this.titleEl.setText(`Banner for "${this.noteFile.basename}"`);
+    this.titleEl.setText(this.noteFile.basename);
     this.render();
   }
 
@@ -1375,9 +1654,10 @@ class BannerPickerModal extends Modal {
 
     const tabs = c.createDiv({ cls: "ab-tabs" });
     [
-      ["folder", "Vault folder"],
-      ["sources", "Dashboard sources"],
-      ["url", "URL / Current"],
+      ["folder", "Folder"],
+      ["sources", "Sources"],
+      ["icon", "Icon"],
+      ["url", "URL & Style"],
     ].forEach(([id, label]) => {
       const b = tabs.createEl("button", {
         cls: "ab-tab" + (this.tab === id ? " is-active" : ""),
@@ -1390,21 +1670,22 @@ class BannerPickerModal extends Modal {
       });
     });
 
-    const saveRow = c.createDiv({ cls: "ab-save-row" });
-    const chk = saveRow.createEl("input", { attr: { type: "checkbox", id: "ab-save-local" } });
+    const body = c.createDiv({ cls: "ab-body" });
+    if (this.tab === "folder") this.renderFolderTab(body);
+    else if (this.tab === "sources") this.renderSourcesTab(body);
+    else if (this.tab === "icon") this.renderIconTab(body);
+    else this.renderUrlTab(body);
+  }
+
+  renderSaveToggle(parent) {
+    const lbl = parent.createEl("label", { cls: "ab-save-inline" });
+    const chk = lbl.createEl("input", { attr: { type: "checkbox" } });
     chk.checked = this.saveLocal;
     chk.addEventListener("change", () => {
       this.saveLocal = chk.checked;
     });
-    saveRow.createEl("label", {
-      text: `Download remote banners into "${this.plugin.settings.bannerFolder || "_banners"}"`,
-      attr: { for: "ab-save-local" },
-    });
-
-    const body = c.createDiv({ cls: "ab-body" });
-    if (this.tab === "folder") this.renderFolderTab(body);
-    else if (this.tab === "sources") this.renderSourcesTab(body);
-    else this.renderUrlTab(body);
+    const dest = this.selectedFolder && this.selectedFolder !== "/" ? this.selectedFolder : (this.plugin.settings.bannerFolder || "_banners");
+    lbl.createSpan({ text: `Save to ${dest}` });
   }
 
   async renderFolderTab(body) {
@@ -1424,7 +1705,7 @@ class BannerPickerModal extends Modal {
       loadGrid();
     });
 
-    const rndBtn = controls.createEl("button", { cls: "mod-cta", text: "Pick random", attr: { type: "button" } });
+    const rndBtn = controls.createEl("button", { cls: "mod-cta", text: "Random", attr: { type: "button" } });
     rndBtn.addEventListener("click", async () => {
       await this.plugin.applyRandomFromFolder(this.noteFile, this.selectedFolder);
       this.close();
@@ -1433,13 +1714,13 @@ class BannerPickerModal extends Modal {
     const grid = body.createDiv({ cls: "ab-grid" });
     const loadGrid = async () => {
       grid.empty();
-      const status = grid.createDiv({ cls: "ab-status", text: "Loading folder…" });
+      const status = grid.createDiv({ cls: "ab-status", text: "Loading…" });
       const items = await this.plugin.loadSourceItems("folder", { folder: this.selectedFolder }).catch(() => []);
       status.remove();
       if (!items.length) {
         grid.createDiv({
           cls: "ab-status",
-          text: `No images in "${this.selectedFolder}". Add images or pick another folder.`,
+          text: `No images in "${this.selectedFolder}".`,
         });
         return;
       }
@@ -1473,8 +1754,9 @@ class BannerPickerModal extends Modal {
         this.sourceTag = tagIn.value;
       });
     }
-    const fetchBtn = controls.createEl("button", { text: "Shuffle / Load", attr: { type: "button" } });
+    const fetchBtn = controls.createEl("button", { text: "Shuffle", attr: { type: "button" } });
     const rndBtn = controls.createEl("button", { cls: "mod-cta", text: "Set random", attr: { type: "button" } });
+    this.renderSaveToggle(controls);
 
     const grid = body.createDiv({ cls: "ab-grid" });
     let loadedItems = [];
@@ -1497,7 +1779,7 @@ class BannerPickerModal extends Modal {
       if (!loadedItems.length) await runLoad();
       if (!loadedItems.length) return;
       const pick = loadedItems[Math.floor(Math.random() * loadedItems.length)];
-      await this.plugin.applyBannerItem(this.noteFile, pick, { saveLocal: this.saveLocal });
+      await this.plugin.applyBannerItem(this.noteFile, pick, { saveLocal: this.saveLocal, folder: this.selectedFolder !== "/" ? this.selectedFolder : this.plugin.settings.bannerFolder });
       new Notice(`Banner set: ${pick.title}`);
       this.close();
     });
@@ -1505,10 +1787,141 @@ class BannerPickerModal extends Modal {
     runLoad();
   }
 
+  renderIconTab(body) {
+    const fm = this.app.metadataCache.getFileCache(this.noteFile)?.frontmatter || {};
+    const parsedIcon = parseBannerIcon(fm);
+    const curIcon = parsedIcon.icon;
+
+    const controls = body.createDiv({ cls: "ab-controls" });
+    const inp = controls.createEl("input", {
+      cls: "ab-input",
+      attr: {
+        type: "text",
+        placeholder: "Search category or paste any emoji (⌃⌘Space)…",
+        spellcheck: "false",
+      },
+    });
+    const setBtn = controls.createEl("button", { cls: "mod-cta", text: "Set", attr: { type: "button" } });
+    const applyCustom = async () => {
+      const v = inp.value.trim();
+      if (!v) return;
+      await this.plugin.setNoteIcon(this.noteFile, v);
+      this.close();
+    };
+    setBtn.addEventListener("click", applyCustom);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") applyCustom();
+    });
+
+    if (curIcon) {
+      const rmBtn = controls.createEl("button", { cls: "mod-warning", text: "Remove", attr: { type: "button" } });
+      rmBtn.addEventListener("click", async () => {
+        await this.plugin.removeNoteIcon(this.noteFile);
+        this.close();
+      });
+
+      const curSize = typeof parsedIcon.size === "number" ? parsedIcon.size : 68;
+      const curY = typeof parsedIcon.y === "number" ? parsedIcon.y : (typeof this.plugin.settings.iconOffsetY === "number" ? this.plugin.settings.iconOffsetY : -14);
+      const sliders = body.createDiv({ cls: "ab-sliders" });
+
+      const sRow = sliders.createDiv({ cls: "ab-slider-row" });
+      const sLbl = sRow.createSpan({ text: `Size ${curSize}px` });
+      const sInp = sRow.createEl("input", { attr: { type: "range", min: "28", max: "120", step: "2", value: String(curSize) } });
+      sInp.addEventListener("input", () => { sLbl.textContent = `Size ${sInp.value}px`; });
+      sInp.addEventListener("change", () => this.plugin.setNoteIconStyle(this.noteFile, { size: Number(sInp.value) }));
+
+      const yRow = sliders.createDiv({ cls: "ab-slider-row" });
+      const yLbl = yRow.createSpan({ text: `Y offset ${curY}px` });
+      const yInp = yRow.createEl("input", { attr: { type: "range", min: "-80", max: "60", step: "2", value: String(curY) } });
+      yInp.addEventListener("input", () => { yLbl.textContent = `Y offset ${yInp.value}px`; });
+      yInp.addEventListener("change", () => this.plugin.setNoteIconStyle(this.noteFile, { y: Number(yInp.value) }));
+    }
+
+    let activeCat = "all";
+    const catBar = body.createDiv({ cls: "ab-emoji-cats" });
+    const catBtns = [];
+    const mkCat = (id, label, title) => {
+      const b = catBar.createEl("button", {
+        cls: "ab-emoji-cat" + (id === activeCat ? " is-active" : ""),
+        text: label,
+        attr: { type: "button", title },
+      });
+      b.dataset.cat = id;
+      b.addEventListener("click", () => {
+        activeCat = id;
+        catBtns.forEach((x) => x.classList.toggle("is-active", x.dataset.cat === id));
+        renderGrid(inp.value);
+      });
+      catBtns.push(b);
+    };
+    mkCat("all", "All", "All emojis");
+    AB_EMOJI_CATS.forEach((cat) => mkCat(cat.id, cat.icon, cat.label));
+
+    const scroll = body.createDiv({ cls: "ab-icon-scroll" });
+    const renderGrid = (rawQ) => {
+      const q = (rawQ || "").trim().toLowerCase();
+      scroll.empty();
+      const cats = AB_EMOJI_CATS.filter((cat) => {
+        if (activeCat !== "all" && cat.id !== activeCat) return false;
+        if (!q || !/^[a-z0-9\s]+$/.test(q)) return true;
+        return cat.label.toLowerCase().includes(q) || cat.keys.includes(q);
+      });
+      if (!cats.length) {
+        scroll.createDiv({ cls: "ab-status", text: "No matching category — press Set to use pasted emoji." });
+        return;
+      }
+      cats.forEach((cat) => {
+        if (activeCat === "all") {
+          scroll.createDiv({ cls: "ab-emoji-cat-hdr", text: cat.label });
+        }
+        const grid = scroll.createDiv({ cls: "ab-icon-grid" });
+        [...new Set(cat.emojis)].forEach((em) => {
+          const btn = grid.createEl("button", {
+            cls: "ab-icon-btn" + (curIcon === em ? " is-active" : ""),
+            text: em,
+            attr: { type: "button", title: em },
+          });
+          btn.addEventListener("click", async () => {
+            await this.plugin.setNoteIcon(this.noteFile, em);
+            this.close();
+          });
+        });
+      });
+    };
+
+    inp.addEventListener("input", () => renderGrid(inp.value));
+    renderGrid("");
+    setTimeout(() => inp.focus(), 10);
+  }
+
   renderUrlTab(body) {
     const info = this.plugin.getCurrentBannerInfo(this.noteFile);
     const fm = this.app.metadataCache.getFileCache(this.noteFile)?.frontmatter || {};
     const curSrc = this.plugin.resolveBannerSrc(info, this.noteFile);
+
+    const urlRow = body.createDiv({ cls: "ab-controls" });
+    const inp = urlRow.createEl("input", {
+      cls: "ab-input",
+      attr: { type: "text", placeholder: "Paste image URL or [[image.png]]", spellcheck: "false" },
+    });
+    if (info?.raw) inp.value = info.raw;
+    const setBtn = urlRow.createEl("button", { cls: "mod-cta", text: "Set", attr: { type: "button" } });
+    this.renderSaveToggle(urlRow);
+    const apply = async () => {
+      const v = inp.value.trim();
+      if (!v) return;
+      const isUrl = /^https?:\/\//i.test(v);
+      await this.plugin.applyBannerItem(
+        this.noteFile,
+        isUrl ? { kind: "url", url: v, title: this.noteFile.basename } : { kind: "raw", raw: v },
+        { saveLocal: isUrl && this.saveLocal, folder: this.selectedFolder !== "/" ? this.selectedFolder : this.plugin.settings.bannerFolder }
+      );
+      this.close();
+    };
+    setBtn.addEventListener("click", apply);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") apply();
+    });
 
     if (curSrc) {
       const prev = body.createDiv({ cls: "ab-current-prev" });
@@ -1523,68 +1936,46 @@ class BannerPickerModal extends Modal {
       const curFade = typeof st.fade === "boolean" ? st.fade : this.plugin.settings.fadeBottom;
       im.style.objectPosition = `center ${curPos}%`;
 
-      const hRow = body.createDiv({ cls: "ab-controls" });
-      const hLbl = hRow.createSpan({ text: `Height: ${curH}px` });
+      const sliders = body.createDiv({ cls: "ab-sliders" });
+      const hRow = sliders.createDiv({ cls: "ab-slider-row" });
+      const hLbl = hRow.createSpan({ text: `Height ${curH}px` });
       const hSlider = hRow.createEl("input", {
         attr: { type: "range", min: "60", max: "520", step: "10", value: String(curH) },
       });
       hSlider.addEventListener("input", () => {
-        hLbl.textContent = `Height: ${hSlider.value}px`;
+        hLbl.textContent = `Height ${hSlider.value}px`;
       });
       hSlider.addEventListener("change", () => this.plugin.setBannerHeight(this.noteFile, Number(hSlider.value)));
 
-      const posRow = body.createDiv({ cls: "ab-controls" });
-      posRow.createSpan({ text: `Vertical position: ${curPos}%` });
+      const posRow = sliders.createDiv({ cls: "ab-slider-row" });
+      const pLbl = posRow.createSpan({ text: `Position ${curPos}%` });
       const slider = posRow.createEl("input", {
         attr: { type: "range", min: "0", max: "100", value: String(curPos) },
       });
       slider.addEventListener("input", () => {
         im.style.objectPosition = `center ${slider.value}%`;
-        posRow.querySelector("span").textContent = `Vertical position: ${slider.value}%`;
+        pLbl.textContent = `Position ${slider.value}%`;
       });
       slider.addEventListener("change", () => this.plugin.setBannerPositionY(this.noteFile, Number(slider.value)));
 
-      const actRow = body.createDiv({ cls: "ab-controls" });
-      actRow.createEl("button", { text: curFull ? "Use note width" : "Use full width", attr: { type: "button" } }).addEventListener("click", async () => {
+      const actRow = body.createDiv({ cls: "ab-controls ab-style-acts" });
+      actRow.createEl("button", { text: curFull ? "Note width" : "Full width", attr: { type: "button" } }).addEventListener("click", async () => {
         await this.plugin.toggleBannerFullWidth(this.noteFile);
         this.render();
       });
-      actRow.createEl("button", { text: curFade ? "Remove fade" : "Add fade", attr: { type: "button" } }).addEventListener("click", async () => {
+      actRow.createEl("button", { text: curFade ? "No fade" : "Fade", attr: { type: "button" } }).addEventListener("click", async () => {
         await this.plugin.toggleBannerFade(this.noteFile);
         this.render();
       });
-      actRow.createEl("button", { text: "Toggle B&W", attr: { type: "button" } }).addEventListener("click", async () => {
+      actRow.createEl("button", { text: "B&W", attr: { type: "button" } }).addEventListener("click", async () => {
         await this.plugin.toggleBannerBw(this.noteFile);
         this.render();
       });
-      actRow.createEl("button", { cls: "mod-warning", text: "Remove banner", attr: { type: "button" } }).addEventListener("click", async () => {
+      actRow.createEl("button", { cls: "mod-warning", text: "Remove", attr: { type: "button" } }).addEventListener("click", async () => {
         await this.plugin.removeBanner(this.noteFile);
         this.close();
       });
     }
-
-    const urlRow = body.createDiv({ cls: "ab-controls" });
-    const inp = urlRow.createEl("input", {
-      cls: "ab-input",
-      attr: { type: "text", placeholder: "Paste image URL or [[note-image.png]]", spellcheck: "false" },
-    });
-    if (info?.raw) inp.value = info.raw;
-    const setBtn = urlRow.createEl("button", { cls: "mod-cta", text: "Set", attr: { type: "button" } });
-    const apply = async () => {
-      const v = inp.value.trim();
-      if (!v) return;
-      const isUrl = /^https?:\/\//i.test(v);
-      await this.plugin.applyBannerItem(
-        this.noteFile,
-        isUrl ? { kind: "url", url: v, title: this.noteFile.basename } : { kind: "raw", raw: v },
-        { saveLocal: isUrl && this.saveLocal }
-      );
-      this.close();
-    };
-    setBtn.addEventListener("click", apply);
-    inp.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") apply();
-    });
   }
 
   renderGridCards(grid, items) {
@@ -1600,7 +1991,7 @@ class BannerPickerModal extends Modal {
       img.src = it.url;
       card.createDiv({ cls: "ab-card-title", text: it.title || "" });
       card.addEventListener("click", async () => {
-        await this.plugin.applyBannerItem(this.noteFile, it, { saveLocal: this.saveLocal });
+        await this.plugin.applyBannerItem(this.noteFile, it, { saveLocal: this.saveLocal, folder: this.selectedFolder !== "/" ? this.selectedFolder : this.plugin.settings.bannerFolder });
         new Notice(`Banner set: ${it.title}`);
         this.close();
       });
@@ -1647,6 +2038,21 @@ class AutoBannerSettingTab extends PluginSettingTab {
           s.frontmatterKey = v.trim() || "banner";
           await this.plugin.saveSettings();
         })
+      );
+
+    new Setting(c)
+      .setName("Icon vertical offset (px)")
+      .setDesc("Fine-tune how high or low note icons sit on the banner edge (negative moves up).")
+      .addSlider((sl) =>
+        sl
+          .setLimits(-60, 40, 2)
+          .setValue(typeof s.iconOffsetY === "number" ? s.iconOffsetY : -14)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            s.iconOffsetY = v;
+            await this.plugin.saveSettings();
+            this.plugin.scheduleRefresh();
+          })
       );
 
     new Setting(c).setName("API keys (optional)").setHeading();

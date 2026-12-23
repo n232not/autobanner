@@ -215,44 +215,275 @@ body .cm-content .autobanner-wrap.is-bw > .autobanner-img {
   background: rgba(0, 0, 0, 0.78) !important;
 }
 
-/* ── AutoBanner picker modal ── */
+/* ── AutoBanner picker modal (sleek segmented bar + icon picker) ── */
 .autobanner-modal {
-  width: min(760px, 94vw);
-  max-height: 86vh;
+  width: min(720px, 94vw);
+  max-height: 84vh;
 }
 
 .ab-tabs {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 10px;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  margin-bottom: 14px;
 }
 
 .ab-tab {
-  border-radius: 999px !important;
+  border: none !important;
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  border-radius: 6px !important;
   font-size: 12px !important;
-  font-weight: 600 !important;
-  padding: 4px 12px !important;
+  font-weight: 500 !important;
+  padding: 5px 12px !important;
   margin: 0 !important;
   height: auto !important;
   min-width: 0 !important;
   min-height: 0 !important;
   outline: none !important;
   box-shadow: none !important;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ab-tab:hover {
+  color: var(--text-normal) !important;
 }
 
 .ab-tab.is-active {
-  background: var(--interactive-accent) !important;
-  color: #fff !important;
-  border-color: transparent !important;
+  background: var(--background-primary) !important;
+  color: var(--text-normal) !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12) !important;
 }
 
-.ab-save-row {
+.ab-save-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.ab-sec-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin: 10px 0 6px;
+}
+
+.autobanner-add-btn.autobanner-add-group {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+  padding: 0 !important;
+  background: transparent !important;
+  height: auto !important;
+}
+
+.autobanner-add-chip {
+  border: none !important;
+  border-radius: 6px !important;
+  padding: 2px 8px !important;
+  margin: 0 !important;
+  height: 22px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  color: var(--text-muted) !important;
+  background: var(--background-modifier-hover) !important;
+  box-shadow: none !important;
+  outline: none !important;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.autobanner-add-chip:hover {
+  color: var(--text-normal) !important;
+  background: var(--background-modifier-border-hover, var(--background-modifier-hover)) !important;
+}
+
+.ab-emoji-cats {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: 2px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  overflow-x: auto;
+}
+
+.ab-emoji-cat {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 6px !important;
+  padding: 4px 8px !important;
+  margin: 0 !important;
+  height: 30px !important;
+  min-width: 0 !important;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--font-interface) !important;
+  font-size: 16px !important;
+  line-height: 1 !important;
+  color: var(--text-muted) !important;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ab-emoji-cat:first-child {
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+}
+
+.ab-emoji-cat:hover {
+  background: var(--background-modifier-hover) !important;
+  color: var(--text-normal) !important;
+}
+
+.ab-emoji-cat.is-active {
+  background: var(--background-modifier-hover) !important;
+  color: var(--text-normal) !important;
+}
+
+.ab-emoji-cat-hdr {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 6px 2px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-muted);
+  background: var(--background-primary);
+}
+
+.ab-icon-scroll {
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ab-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 4px;
+}
+
+.ab-icon-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  height: 40px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 8px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
+  font-size: 24px !important;
+  line-height: 1 !important;
+  cursor: pointer;
+  transition: background 0.1s ease, border-color 0.1s ease, transform 0.08s ease;
+}
+
+.ab-icon-btn:hover {
+  background: var(--background-modifier-hover) !important;
+  transform: scale(1.1);
+}
+
+.ab-icon-btn.is-active {
+  background: var(--background-modifier-hover) !important;
+  border-color: var(--interactive-accent) !important;
+}
+
+.ab-icon-btn.is-lucide svg {
+  width: 18px;
+  height: 18px;
+}
+
+.ab-sliders {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
   margin-bottom: 12px;
+}
+
+.ab-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.ab-slider-row input[type="range"] {
+  width: 100%;
+}
+
+.ab-style-acts {
+  margin-bottom: 0;
+}
+
+/* ── Note icon rendered Notion-style straddling banner/page seam ── */
+.autobanner-icon {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 84px !important;
+  height: 84px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 12px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
+  font-size: 68px !important;
+  line-height: 1 !important;
+  color: var(--text-normal) !important;
+  cursor: pointer;
+  position: relative;
+  z-index: 6;
+  transition: opacity 0.12s ease;
+}
+
+.autobanner-icon:hover {
+  background: transparent !important;
+  opacity: 0.85;
+}
+
+.autobanner-icon.is-lucide svg {
+  width: 52px;
+  height: 52px;
+  stroke-width: 1.75;
+}
+
+.autobanner-icon.is-on-banner {
+  order: -9;
+  height: 40px !important;
+  margin-top: 0;
+  margin-bottom: 4px;
+  margin-left: 0;
+  margin-right: 0;
+  overflow: visible;
+}
+
+.autobanner-icon.is-standalone {
+  order: -9;
+  margin: 0 0 4px 0 !important;
 }
 
 .ab-source-pills {
